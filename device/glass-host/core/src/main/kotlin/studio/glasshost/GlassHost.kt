@@ -138,8 +138,9 @@ class GlassHost(
             uis.remove(this)
         }
 
-        /** Sends this socket no more events, and closes it. */
+        /** Sends this socket no more events, acts on nothing it still delivers, and closes it. */
         private fun end() {
+            closed = true
             uis.remove(this)
             connection.close()
         }
@@ -225,7 +226,7 @@ class GlassHost(
             val m = message as? JsonObject
             val isHello = m?.get("kind").isText("hello")
             // After welcome the host sends the remote nothing: a second hello, whatever it holds, closes the socket.
-            if (paired && isHello) return connection.close()
+            if (paired && isHello) return end()
             val decoded = try {
                 ControlMessage.fromJson(message)
             } catch (violation: ContractViolation) {
@@ -256,6 +257,12 @@ class GlassHost(
 
         private fun refuse(reason: ControlDeniedReason) {
             connection.send(ControlDenied(reason))
+            end()
+        }
+
+        /** Acts on nothing this socket still delivers, and closes it, as the mock's session does. */
+        private fun end() {
+            closed = true
             connection.close()
         }
     }

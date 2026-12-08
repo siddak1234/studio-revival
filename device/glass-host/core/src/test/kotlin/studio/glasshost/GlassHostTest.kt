@@ -121,7 +121,7 @@ class GlassHostTest {
     }
 
     @Test
-    fun `relays input read behind a paired remote's second hello, as the mock does (README, choice 15)`() {
+    fun `acts on nothing read behind a paired remote's second hello, as the mock does (README, choice 15)`() {
         val ui = ui()
         host.connectUi(ui).deliver(Side.UI, hello("calendar"))
         val remote = remote()
@@ -131,7 +131,27 @@ class GlassHostTest {
         session.deliver(Side.REMOTE, """{"kind":"input","input":{"action":"up"}}""")
         assertEquals(listOf(WELCOME), remote.sent)
         assertEquals(1, remote.closes)
-        assertEquals(listOf(WELCOME, event("control", """{"action":"up"}""")), ui.sent)
+        assertEquals(listOf(WELCOME), ui.sent)
+    }
+
+    @Test
+    fun `acts on nothing read behind a refused hello, on either path (README, choice 15)`() {
+        val ui = ui()
+        host.connectUi(ui).deliver(Side.UI, hello("calendar"))
+        val refused = remote()
+        val session = host.connectRemote(refused)
+        session.deliver(Side.REMOTE, """{"kind":"hello","protocol":"control","version":1,"pairingToken":"wrong"}""")
+        session.deliver(Side.REMOTE, REMOTE_HELLO)
+        session.deliver(Side.REMOTE, """{"kind":"input","input":{"action":"up"}}""")
+        assertEquals(listOf(json("""{"kind":"denied","reason":"bad-token"}""")), refused.sent)
+        assertEquals(1, refused.closes)
+        assertEquals(listOf(WELCOME), ui.sent)
+        val page = ui()
+        val pageSession = host.connectUi(page)
+        pageSession.deliver(Side.UI, """{"kind":"hello","protocol":"capability","version":2,"app":"calendar"}""")
+        pageSession.deliver(Side.UI, hello("calendar"))
+        assertEquals(1, page.sent.size)
+        assertEquals(1, page.closes)
     }
 
     @Test

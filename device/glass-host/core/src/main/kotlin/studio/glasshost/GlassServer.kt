@@ -112,19 +112,20 @@ class GlassServer internal constructor(
 
     val remotePort: Int get() = remoteListener.port
 
-    /** Binds both listeners; throws, with both stopped, if either cannot listen within [timeoutMillis]. */
+    /**
+     * Binds `/ui`, then `/remote`, each once the one before it listens, so that a client that finds
+     * `/remote` listening finds `/ui` listening too. Throws, with both stopped, if either cannot
+     * listen within [timeoutMillis]; a listener that was never started then never binds.
+     */
     fun start(timeoutMillis: Long = 10_000) {
-        val listeners = listOf(uiListener, remoteListener)
-        listeners.forEach { it.start() }
-        // Wait for both to settle before stopping either, so that none binds after the stop.
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
-        for (listener in listeners) {
-            if (!listener.started.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) break
-        }
-        val failed = listeners.firstOrNull { it.started.count > 0 || it.failure != null }
-        if (failed != null) {
-            stop()
-            throw IOException("glass-host could not listen on ${failed.address}", failed.failure)
+        for (listener in listOf(uiListener, remoteListener)) {
+            listener.start()
+            val settled = listener.started.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
+            if (!settled || listener.failure != null) {
+                stop()
+                throw IOException("glass-host could not listen on ${listener.address}", listener.failure)
+            }
         }
     }
 
@@ -184,6 +185,12 @@ class GlassServer internal constructor(
         private val connect: (Connection<M>) -> Session,
         private val answerFailure: (JsonElement) -> M?,
     ) : WebSocketServer(address, listOf<Draft>(MessageLimit(limit))) {
+        init {
+            // The sockets a stop closes linger in TIME_WAIT on this side for up to a minute; without
+            // address reuse a new server could not bind this port until they expire.
+            isReuseAddr = true
+        }
+
         val started = CountDownLatch(1)
 
         @Volatile
@@ -270,6 +277,10 @@ class GlassServer internal constructor(
             val link = links[conn] ?: return
             val message = JsonText.parse(text) ?: return
             onHostThread {
+                // The library still delivers frames that arrive while a socket closes. Once this one
+                // is closing, whoever closed it (its session, a 1003 or 1011 here, or the library for
+                // a bad frame), none may act, as on the mock host.
+                if (!conn.isOpen) return@onHostThread
                 try {
                     link.session?.receive(message)
                 } catch (e: Exception) {
@@ -305,9 +316,10 @@ class GlassServer internal constructor(
         private const val STOP_TIMEOUT_MILLIS = 2_000
 
         /**
-         * The path of a request target: the target up to its query or fragment. For any target a
-         * browser sends, that is the path the mock reads, `new URL("http://localhost" + target)`'s.
-         * Unlike it, dot segments (`/x/../ui`) are not resolved.
+         * The path of a request target: the target up to its query or fragment, taken as written, as
+         * the mock reads an origin-form target (tooling/preview/mock/target.ts), so `//x/ui` is not
+         * `/ui` and dot segments (`/x/../ui`) are not resolved. The absolute form, which only a proxy
+         * sends, names no path here.
          */
         fun pathOf(target: String): String {
             val end = target.indexOfFirst { it == '?' || it == '#' }

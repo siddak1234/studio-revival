@@ -20,6 +20,7 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.http.WebSocketHandshakeException
@@ -325,6 +326,9 @@ class GlassServerTest {
             assertEquals(WELCOME, paired.next())
             val failed = TestSocket.connect(Side.REMOTE, server.remotePort)
             failed.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"boom"}""")
+            // Frames behind the failure reach nothing, though the library still delivers them.
+            failed.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
+            failed.send("""{"kind":"input","input":{"action":"up"}}""")
             assertEquals(1011, failed.awaitClose())
             failed.checkContract()
             // The other socket, and the server, keep serving.
@@ -508,6 +512,67 @@ class GlassServerTest {
             )
             // start() reports a listener that cannot listen by throwing; onFailure is for one lost later.
             assertNull(failures.poll(TestSocket.QUIET_MILLIS, TimeUnit.MILLISECONDS))
+        }
+    }
+
+    @Test
+    fun `acts on nothing a socket sends once it is closing, whoever closed it`() {
+        val h = start()
+        val ui = h.ui("calendar")
+        val hello = """{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}"""
+        val input = """{"kind":"input","input":{"action":"select"}}"""
+        // A second hello: the session closes the socket.
+        val second = h.remote()
+        second.send(hello)
+        second.send(input)
+        assertEquals(1000, second.awaitClose())
+        // A refused hello: the session refuses and closes.
+        val refused = h.connect(Side.REMOTE)
+        refused.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"wrong"}""")
+        refused.send(hello)
+        refused.send(input)
+        assertEquals(json("""{"kind":"denied","reason":"bad-token"}"""), refused.next())
+        assertEquals(1000, refused.awaitClose())
+        // A binary frame: the listener closes the socket with 1003.
+        val binary = RawSocket.open(Side.REMOTE, h.server.remotePort)
+        binary.send(hello)
+        assertEquals(WELCOME, binary.next())
+        binary.frame(0x2, byteArrayOf(1, 2, 3))
+        binary.send(input)
+        assertEquals(1003, binary.closeCode())
+        binary.close()
+        assertEquals(emptyList<Any>(), ui.drain())
+    }
+
+    @Test
+    fun `binds a port whose last connections linger in TIME_WAIT, so it can start again at once`() {
+        // What a stop leaves, seen by running `pnpm test:e2e:glass-host` twice in a row: the server
+        // side ended each connection first, so it lingers in TIME_WAIT on the server's port for up
+        // to a minute, and a listener without address reuse cannot bind that port until then.
+        val port = ServerSocket().use { listener ->
+            listener.reuseAddress = true
+            listener.bind(InetSocketAddress(IPV4_LOOPBACK, 0))
+            Socket(IPV4_LOOPBACK, listener.localPort).use { client ->
+                listener.accept().close()
+                assertEquals(-1, client.getInputStream().read())
+            }
+            listener.localPort
+        }
+        val server = GlassServer(
+            GlassHost(AppManifests { TEST_MANIFESTS }, PairingCheck { false }, fakePorts()),
+            uiPort = port,
+            remoteAddress = IPV4_LOOPBACK,
+            remotePort = 0,
+            onFailure = {},
+        )
+        try {
+            server.start()
+            val ui = TestSocket.connect(Side.UI, server.uiPort)
+            ui.send("""{"kind":"hello","protocol":"capability","version":1,"app":"clock"}""")
+            assertEquals(WELCOME, ui.next())
+            ui.close()
+        } finally {
+            server.stop()
         }
     }
 
