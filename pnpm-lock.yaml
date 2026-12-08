@@ -403,6 +403,10 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  services/catalog: {}
+
+  services/weather-proxy: {}
+
   tooling/preview:
     dependencies:
       '@studio/bridge':

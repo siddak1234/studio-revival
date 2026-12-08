@@ -10,3 +10,10 @@ dist/
 coverage/
 test-results/
 playwright-report/
+
+# Python (services/*): virtualenvs and caches
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

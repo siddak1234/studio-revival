@@ -1,0 +1,11 @@
+{
+  "name": "@studio/service-weather-proxy",
+  "version": "0.0.0",
+  "private": true,
+  "description": "weather-proxy (plan p. 7): Python and FastAPI, run with uv. Its contract is openapi.yaml; see README.md.",
+  "scripts": {
+    "test": "uv run --locked pytest",
+    "typecheck": "uv run --locked mypy",
+    "lint": "uv run --locked ruff check && uv run --locked ruff format --check"
+  }
+}

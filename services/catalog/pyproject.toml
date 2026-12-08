@@ -1,0 +1,36 @@
+[project]
+name = "catalog"
+version = "0.0.0"
+description = "The garment catalog Closet shows; the contract is openapi.yaml."
+requires-python = "==3.13.*"
+dependencies = [
+  "fastapi==0.165.2",
+  "pydantic==2.14.4",
+  "uvicorn==0.56.0",
+]
+
+[dependency-groups]
+dev = [
+  "httpx2==2.18.1",
+  "jsonschema==4.26.0",
+  "mypy==2.4.1",
+  "pytest==9.2.0",
+  "pyyaml==6.0.4",
+  "ruff==0.17.6",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["--strict-config", "--strict-markers"]
+filterwarnings = ["error"]
+
+[tool.mypy]
+strict = true
+files = ["catalog"]
+
+[tool.ruff]
+line-length = 100
