@@ -1,10 +1,11 @@
-import { expect, type Frame, type Page, test } from '@playwright/test'
+import { expect, type Frame, type Page } from '@playwright/test'
 import type { Input } from '@studio/bridge'
 import { devPorts } from '@studio/config/dev-ports'
+import { test } from './harness.ts'
 
 /**
  * Inputs can reach the glass faster than React draws, as after a stall on Wi-Fi. Through the dev
- * remote and the mock host, whether two inputs arrive in one task is up to the network, so these
+ * remote and the host, whether two inputs arrive in one task is up to the network, so these
  * tests hand the shell two control events on the glass's own socket in one task, as the host's
  * messages would arrive together; the bridge client reads them as it reads the host's.
  */
@@ -34,15 +35,15 @@ async function sendTogether(glass: Frame, inputs: Input[]) {
   }, inputs)
 }
 
-/** Opens the preview, with the home view's focus on Clock and Closet open over it. */
-async function openClosetOverClock(page: Page) {
+/** Opens the preview at `harness`, with the home view's focus on Clock and Closet open over it. */
+async function openClosetOverClock(page: Page, harness: string) {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(`page: ${error.message}`))
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`)
   })
   await page.addInitScript(keepSockets)
-  await page.goto('/')
+  await page.goto(harness)
   await expect(page.locator('#status')).toHaveText('Connected')
   const glass = page.frameLocator('#glass')
   const home = glass.getByRole('main', { name: 'Home view' })
@@ -50,7 +51,7 @@ async function openClosetOverClock(page: Page) {
   const frame = page.frames().find((f) => f.url().startsWith(`http://localhost:${devPorts.home}/`))
   if (!frame) throw new Error('no glass frame')
 
-  // The home view joins the mock host just after its first render: press until focus shows,
+  // The home view joins the host just after its first render: press until focus shows,
   // then move to the row's first icon and down to Clock.
   const focused = glass.locator('[data-focused="true"]')
   await expect(async () => {
@@ -77,8 +78,9 @@ async function openClosetOverClock(page: Page) {
 
 test("inputs that arrive together are routed in order: the Right after Back moves the home view's focus", async ({
   page,
+  harness,
 }) => {
-  const { errors, frame, home, focused, closet } = await openClosetOverClock(page)
+  const { errors, frame, home, focused, closet } = await openClosetOverClock(page, harness)
   await sendTogether(frame, [{ action: 'back' }, { action: 'right' }])
   await expect(home).toBeVisible()
   await expect(closet).toHaveCount(0)
@@ -87,8 +89,11 @@ test("inputs that arrive together are routed in order: the Right after Back move
   expect(errors).toEqual([])
 })
 
-test('Back and Open Closet that arrive together open Closet afresh, at rest', async ({ page }) => {
-  const { errors, frame, closet, closetFocus } = await openClosetOverClock(page)
+test('Back and Open Closet that arrive together open Closet afresh, at rest', async ({
+  page,
+  harness,
+}) => {
+  const { errors, frame, closet, closetFocus } = await openClosetOverClock(page, harness)
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Enter')
   await expect(closet.getByText('Trying on: Crew Tee in Black')).toBeVisible()

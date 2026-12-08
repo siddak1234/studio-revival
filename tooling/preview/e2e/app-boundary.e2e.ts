@@ -1,4 +1,5 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './harness.ts'
 
 /**
  * React's report of an error a boundary caught, as Firefox logs it: it names the component that
@@ -60,14 +61,14 @@ export default function ${name}({ onInput }) {
 }
 `
 
-/** Opens the preview and moves the home view's focus to Gallery, its first icon. */
-async function startAtGallery(page: Page) {
-  await page.goto('/')
+/** Opens the preview at `harness` and moves the home view's focus to Gallery, its first icon. */
+async function startAtGallery(page: Page, harness: string) {
+  await page.goto(harness)
   await expect(page.locator('#status')).toHaveText('Connected')
   const glass = page.frameLocator('#glass')
   const home = glass.getByRole('main', { name: 'Home view' })
   await expect(home).toBeVisible()
-  // The home view joins the mock host just after its first render: press until focus shows.
+  // The home view joins the host just after its first render: press until focus shows.
   const focused = glass.locator('[data-focused="true"]')
   await expect(async () => {
     await page.keyboard.press('ArrowRight')
@@ -80,6 +81,7 @@ async function startAtGallery(page: Page) {
 
 test('an app that throws while rendering sends the shell back to the home view', async ({
   page,
+  harness,
 }) => {
   const errors = collectErrors(page)
   await swapModule(
@@ -87,7 +89,7 @@ test('an app that throws while rendering sends the shell back to the home view',
     'closet',
     () => "export default function Closet() { throw new Error('Closet failed to render') }",
   )
-  const { glass, home, focused } = await startAtGallery(page)
+  const { glass, home, focused } = await startAtGallery(page, harness)
 
   await page.keyboard.press('c')
   // React reports the error AppBoundary caught; by then the shell has gone back home.
@@ -103,10 +105,11 @@ test('an app that throws while rendering sends the shell back to the home view',
 
 test('an app that throws while it closes leaves the home view drawn and driven', async ({
   page,
+  harness,
 }) => {
   const errors = collectErrors(page)
   await swapModule(page, 'closet', throwsWhenRemoved('Closet'))
-  const { glass, home, focused } = await startAtGallery(page)
+  const { glass, home, focused } = await startAtGallery(page, harness)
 
   await page.keyboard.press('c')
   // The stand-in takes input once its code has loaded: press until it shows it is armed.
@@ -128,10 +131,11 @@ test('an app that throws while it closes leaves the home view drawn and driven',
 
 test('an app that throws while Open Closet replaces it leaves Closet opened, at rest', async ({
   page,
+  harness,
 }) => {
   const errors = collectErrors(page)
   await swapModule(page, 'clock', throwsWhenRemoved('Clock'))
-  const { glass, focused } = await startAtGallery(page)
+  const { glass, focused } = await startAtGallery(page, harness)
 
   await page.keyboard.press('ArrowDown')
   await expect(focused).toHaveAttribute('data-icon', 'Clock')

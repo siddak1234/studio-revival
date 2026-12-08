@@ -2,6 +2,7 @@ import type { ControlClient, Input } from '@studio/bridge'
 import { devPorts } from '@studio/config/dev-ports'
 import { screen } from '@studio/ui/tokens'
 import { DEV_PAIRING_TOKEN } from '../shared.ts'
+import { describeHost, hostAddresses } from './host.ts'
 import { inputForKey, remoteButtons } from './remote-keys.ts'
 import { linkRemote } from './remote-link.ts'
 
@@ -12,11 +13,14 @@ const status = element<HTMLSpanElement>('status')
 const scaleLabel = element<HTMLSpanElement>('scale')
 const buttons = element<HTMLDivElement>('buttons')
 
-// The home view, at the panel's native size, talking to this server's mock host.
-const bridge = `ws://${location.host}/ui`
+// The host the glass and the dev remote join: this server's mock host, or the one ?ui= and ?remote= name.
+const host = hostAddresses(location.search, location.host)
+element<HTMLSpanElement>('host').textContent = describeHost(host, location.host)
+
+// The home view, at the panel's native size, given the host's Capability API.
 glass.style.width = `${screen.width}px`
 glass.style.height = `${screen.height}px`
-glass.src = `${location.protocol}//${location.hostname}:${devPorts.home}/?bridge=${encodeURIComponent(bridge)}`
+glass.src = `${location.protocol}//${location.hostname}:${devPorts.home}/?bridge=${encodeURIComponent(host.ui)}`
 
 function fit() {
   const scale = Math.min(stage.clientWidth / screen.width, stage.clientHeight / screen.height)
@@ -27,7 +31,7 @@ new ResizeObserver(fit).observe(stage)
 
 let remote: ControlClient | null = null
 linkRemote({
-  url: `ws://${location.host}/remote`,
+  url: host.remote,
   pairingToken: DEV_PAIRING_TOKEN,
   show: ({ text, connected }) => {
     status.textContent = text

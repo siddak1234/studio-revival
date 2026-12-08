@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import studio.glasshost.contract.Volume
+import studio.glasshost.dev.DEV_PAIRING_TOKEN
+import studio.glasshost.dev.fakePorts
 import java.io.IOException
 import java.net.ConnectException
 import java.net.Inet6Address
@@ -586,7 +588,7 @@ class GlassServerTest {
         assertEquals(1001, remote.awaitClose())
     }
 
-    private companion object {
+    companion object {
         /** `ws`'s default `maxPayload`, 100 MiB: a few headers announcing it would fill the test heap if reserved. */
         const val WS_DEFAULT_LIMIT = 100L * 1024 * 1024
 

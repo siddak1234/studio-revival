@@ -23,6 +23,23 @@
 
 "our engine renders full-screen at 1080x1920 and survives reboot" (p. 21). The roadmap figure words it "full screen, survives reboot" (p. 20).
 
+## Status
+
+*2026-12-08:* nothing of this section's work has been done on the Mirror, and the gate is not passed: the section starts after Phase 1's gate, and the engine is [decision 1](README.md#decisions-for-the-owner), open. What exists is on the Mac:
+
+- **glass-host's engine-independent core** (part of work item 1): the one local WebSocket server of [decision 12](README.md#decisions-for-the-owner), with Kotlin contract types generated from `glass.schema.json` and conformance tests ported from the mock host's ([device/glass-host/README.md](../../device/glass-host/README.md)). The Android module, the engine, the owner-signed APK and the default HOME are not built.
+- **The UI cannot tell the core from the mock host** (work item 2: "Swap GeckoView for an updated WebView, or the whole host, and the UI is unaffected", p. 6). The core runs on the Mac as a dev host, with fake device ports that answer as the mock's do ([its README](../../device/glass-host/README.md#the-dev-host)). `pnpm test:e2e:glass-host` runs the scenarios of `pnpm test:e2e` against it in Firefox 143 beta, unchanged but for the harness address they open, and each test checks that the glass and the dev remote joined the dev host and not the mock: on 2026-12-08, 6 passed, as against the mock. A CI job runs it on every pull request and on main. This swaps the whole host, on the Mac. It does not swap the engine, since the UI runs in desktop Firefox 143 beta against either host, and it shows nothing about the Mirror.
+
+**Choices made while building, inside the plan and the decisions above.** Each can be changed. Those in glass-host's code are in its README ([choices 17 to 21](../../device/glass-host/README.md#choices)).
+
+- **The harness takes its host from its query string.** `?ui=<a host's /ui>&remote=<its /remote>`, each a WebSocket URL, points the preview's glass and dev remote at that host (`tooling/preview/src/host.ts`), as the home view takes its host from `?bridge=` and the phone remote from `?mirror=`. The names are the contract's two paths. Each is read on its own, and one left out or empty is the harness's own mock host, so with no query the harness is as it was.
+- **The harness names its host.** Its panel reads as before, "Mock host: /ui and /remote.", with the mock host, and shows the two addresses with another. The dev remote's console messages say "Control protocol host" where they said "mock host", in the shell's own wording ("Capability API host").
+- **A Playwright config of its own.** `tooling/preview/playwright.glass-host.config.ts` takes `playwright.config.ts` whole and adds the dev host as a second web server, so that `pnpm test:e2e` needs no JDK. Gradle builds and runs the dev host on the ports of `devPorts`; the config waits for `/remote`, the second of its two listeners to start, and gives Gradle up to five minutes, enough to download itself and the dependencies on a first run. The root script is `pnpm test:e2e:glass-host`.
+- **Each test checks the host it joined.** `pnpm dev` still serves the mock host, so a harness that ignored its query string would pass against the mock. A fixture the three scenarios share (`tooling/preview/e2e/harness.ts`) gives each test the harness's address with the config's host, and after each test checks that the WebSockets the page and its frames opened to a `/ui` or a `/remote` went to that host's two addresses, both of them and no other; under `pnpm test:e2e` the host is the mock's. With the harness's query string ignored, all six tests fail.
+- **The same scenarios.** All three files apply against either host. They open the harness through the fixture and are otherwise unchanged, but for "the mock host" becoming "the host" in a title and in comments, and for one check added to the `pnpm dev` scenario: that the panel names the host. The mock services that scenario calls (`/api/`) are the preview's under either host.
+- **A CI job of its own**, `end-to-end-glass-host` in `.github/workflows/checks.yml`, with the other jobs' pinned actions and `setup-java` for JDK 17, so that the other end-to-end job needs no JDK.
+- **Two dev ports.** 5176 and 5177, `glassHostUi` and `glassHostRemote` in `packages/config/vite/dev-ports.ts`: two, because glass-host listens twice (its README, choice 2).
+
 ## Research that bears on this section
 
 Details, URLs and quotes: [docs/research/findings.md](../research/findings.md).

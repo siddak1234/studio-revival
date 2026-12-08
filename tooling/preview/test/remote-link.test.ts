@@ -95,7 +95,7 @@ describe('the dev remote link', () => {
     expect(p.client.current).toBeNull()
     expect(open).toHaveBeenCalledTimes(1)
     expect(logged).toHaveBeenCalledTimes(1)
-    expect(logged.mock.calls[0]?.[0]).toBe('The mock host refused the dev remote:')
+    expect(logged.mock.calls[0]?.[0]).toBe('The Control protocol host refused the dev remote:')
   })
 
   it('shows Not connected when the host is away, logs it once, and connects when it is back', async () => {
@@ -119,7 +119,7 @@ describe('the dev remote link', () => {
       'Not connected',
     ])
     expect(logged).toHaveBeenCalledTimes(1)
-    expect(logged.mock.calls[0]?.[0]).toBe('No mock host:')
+    expect(logged.mock.calls[0]?.[0]).toBe('No Control protocol host:')
     away = false
     await vi.advanceTimersByTimeAsync(10)
     expect(p.statuses.at(-1)).toEqual({ text: 'Connected', connected: true })

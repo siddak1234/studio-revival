@@ -12,6 +12,7 @@
     "test": "pnpm -r --if-present run test",
     "test:visual": "pnpm --filter @studio/visual-regression run test:visual",
     "test:e2e": "pnpm --filter @studio/preview run test:e2e",
+    "test:e2e:glass-host": "pnpm --filter @studio/preview run test:e2e:glass-host",
     "typecheck": "pnpm -r --if-present run typecheck",
     "lint": "biome check . && pnpm -r --if-present run lint",
     "format": "biome format --write .",

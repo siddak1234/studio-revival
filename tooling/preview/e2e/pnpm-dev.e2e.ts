@@ -1,9 +1,12 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
 import { devPorts } from '@studio/config/dev-ports'
+import { test } from './harness.ts'
 
-test('pnpm dev runs the shell, driven by the dev remote through the mock host', async ({
+test('pnpm dev runs the shell, driven by the dev remote through the host', async ({
   page,
   request,
+  harness,
+  host,
 }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(`page: ${error.message}`))
@@ -21,15 +24,19 @@ test('pnpm dev runs the shell, driven by the dev remote through the mock host', 
       },
     )
     .toBe(200)
-  await page.goto('/')
+  await page.goto(harness)
   await expect(page.locator('#status')).toHaveText('Connected')
+  // The panel names the host: its own mock host, or the one the harness's query string gives.
+  await expect(page.locator('#host')).toHaveText(
+    host ? `Host: ${host.ui} and ${host.remote}.` : 'Mock host: /ui and /remote.',
+  )
   const glass = page.frameLocator('#glass')
   const home = glass.getByRole('main', { name: 'Home view' })
   await expect(home).toBeVisible()
   const frame = page.frames().find((f) => f.url().startsWith(`http://localhost:${devPorts.home}/`))
   expect(await frame?.evaluate(() => [innerWidth, innerHeight])).toEqual([1080, 1920])
 
-  // The home view joins the mock host just after its first render: press until focus shows,
+  // The home view joins the host just after its first render: press until focus shows,
   // then move to the row's first icon, so the presses that landed early do not matter.
   const focused = glass.locator('[data-focused="true"]')
   await expect(async () => {
