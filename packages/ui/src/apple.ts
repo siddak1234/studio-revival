@@ -90,6 +90,14 @@ export const type = {
   caption2: textStyle(11, 13, font.weights.regular),
 } as const satisfies Record<string, CSSProperties>
 
+/**
+ * Where the phone remote's focus is: a white ring around the control, as visionOS lights what the
+ * eyes rest on. An outline, so it adds to a control's own shadow and follows its corners.
+ */
+export function focusRing(focused: boolean): CSSProperties {
+  return focused ? { outline: '4px solid rgba(255,255,255,.92)', outlineOffset: 4 } : {}
+}
+
 /** Numerals drawn large and thin, as iOS draws a temperature or a timer. */
 export function numerals(size: number): CSSProperties {
   return {

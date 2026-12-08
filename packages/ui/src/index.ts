@@ -1,4 +1,4 @@
-export { appWindow, color, glass, numerals, POINT, pt, type } from './apple.ts'
+export { appWindow, color, focusRing, glass, numerals, POINT, pt, type } from './apple.ts'
 export { AppIcon, AppPlaceholder, PageDots, Rail, Screen } from './components.tsx'
 export { Card, Pill, RoundButton, Row, SectionTitle, type Segment, Segmented } from './controls.tsx'
 export type { BoardIcon, RailItem } from './glyphs.tsx'

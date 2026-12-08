@@ -1,0 +1,21 @@
+{
+  "name": "@studio/data",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The web data the apps show: the mirror's place, from its own internet address, and the National Weather Service forecast for it.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@studio/config": "workspace:*",
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

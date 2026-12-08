@@ -1,0 +1,17 @@
+{
+  "organization_name": "Example ISP",
+  "accuracy": 5,
+  "asn": 64496,
+  "organization": "AS64496 Example ISP",
+  "timezone": "America/Los_Angeles",
+  "longitude": "-122.0322",
+  "country_code3": "USA",
+  "area_code": "0",
+  "ip": "203.0.113.7",
+  "city": "Cupertino",
+  "country": "United States",
+  "continent_code": "NA",
+  "country_code": "US",
+  "region": "California",
+  "latitude": "37.3229"
+}

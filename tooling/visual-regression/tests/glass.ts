@@ -1,4 +1,23 @@
 import { expect, type Locator, type Page } from '@playwright/test'
+import { RECORDED_SERVICES, recordedAnswer } from '@studio/data/testing'
+
+/** The moment every screen is drawn at: 9:41 AM in Cupertino on Tuesday, December 8, 2026. */
+export const DRAWN_AT = new Date('2026-12-08T17:41:00Z')
+
+/**
+ * Freezes the page's clock at DRAWN_AT and answers the web services the apps call with recorded
+ * answers, so no screenshot depends on the time or on a service: GeoJS with Cupertino, and the
+ * National Weather Service with its forecast for Cupertino recorded on 2026-12-08.
+ */
+export async function useRecordedWorld(page: Page): Promise<void> {
+  await page.clock.setFixedTime(DRAWN_AT)
+  for (const pattern of RECORDED_SERVICES) {
+    await page.route(pattern, (route) => {
+      const answer = recordedAnswer(route.request().url())
+      return answer === null ? route.fulfill({ status: 404, body: '{}' }) : route.fulfill(answer)
+    })
+  }
+}
 
 /** The Capability API address the page is given; it resolves nowhere, as the page's host is a stand-in. */
 const BRIDGE = 'ws://host.invalid/ui'
@@ -19,6 +38,7 @@ export async function openApp(
   let relay: (action: string) => void = () => {
     throw new Error('the shell never connected to the stand-in host')
   }
+  await useRecordedWorld(page)
   await page.routeWebSocket(BRIDGE, (host) => {
     host.onMessage((message) => {
       if ((JSON.parse(String(message)) as { kind?: unknown }).kind === 'hello') {
