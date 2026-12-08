@@ -1,6 +1,7 @@
 """Decision 10: the hand-written openapi.yaml is the contract, and the OpenAPI the FastAPI service
 generates must match it. This module says what "match" means and checks real responses against the
-file. The same file is in services/weather-proxy/tests and services/catalog/tests.
+file. Both services' tests use it: each one's pyproject.toml puts services/testing on pytest's
+pythonpath.
 
 Two OpenAPI documents match when contract_view() gives the same result for both, as compared by
 differences(). That is, they have:

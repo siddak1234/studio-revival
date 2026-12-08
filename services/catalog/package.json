@@ -6,6 +6,6 @@
   "scripts": {
     "test": "uv run --locked pytest",
     "typecheck": "uv run --locked mypy",
-    "lint": "uv run --locked ruff check && uv run --locked ruff format --check"
+    "lint": "uv run --locked ruff check . ../testing && uv run --locked ruff format --check . ../testing"
   }
 }

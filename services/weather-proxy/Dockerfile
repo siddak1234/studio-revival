@@ -1,7 +1,7 @@
 # weather-proxy's image, for "Services run locally via Docker" (plan p. 18); README.md says how to
 # build and run it. Both images are pinned by digest: Python 3.13.18 on Debian trixie (slim), and
 # uv 0.11.32, the uv that wrote uv.lock. pyproject.toml pins the same uv and Python minor version
-# for local runs, and tests/test_toolchain.py fails when they and these tags differ.
+# for local runs, and services/testing/test_toolchain.py fails when they and these tags differ.
 FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 COPY --from=ghcr.io/astral-sh/uv:0.11.32@sha256:df4cae8f3a96d175e2e5f992e597550000edbe78fdc2594d5cd8de1a217f504c /uv /bin/uv
 

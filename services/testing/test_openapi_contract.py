@@ -1,11 +1,12 @@
-"""The definition of "match" in openapi_contract.py, tested on a small document of its own. The same
-file is in services/weather-proxy/tests and services/catalog/tests."""
+"""The definition of "match" in openapi_contract.py, tested on a small document of its own. Each
+service's pytest run collects it (testpaths in its pyproject.toml)."""
 
 import copy
 from collections.abc import Callable
 from typing import Any
 
 import pytest
+
 from openapi_contract import Unsupported, check_response, contract_view, differences
 
 CONTRACT: dict[str, Any] = {

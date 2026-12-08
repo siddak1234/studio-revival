@@ -25,8 +25,9 @@ required-version = "==0.11.32"
 package = false
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["."]
+# services/testing holds the test code both services share (README.md there).
+testpaths = ["tests", "../testing"]
+pythonpath = [".", "../testing"]
 addopts = ["--strict-config", "--strict-markers"]
 filterwarnings = ["error"]
 

@@ -37,7 +37,7 @@ The root `pnpm test` and `pnpm typecheck` run the first two, so both need uv 0.1
 - [tests/test_contract.py](tests/test_contract.py): the OpenAPI the service generates matches openapi.yaml (see [The contract test](#the-contract-test)).
 - [tests/test_forecast.py](tests/test_forecast.py): every answer, whatever its status, is checked against openapi.yaml with a JSON Schema 2020-12 validator, formats included; what is asked of NWS, with which headers; each error; the cache.
 - [tests/test_cache.py](tests/test_cache.py): the cache policy, header by header, and its bound.
-- [tests/test_toolchain.py](tests/test_toolchain.py): the uv and Python that local runs require are the ones the Dockerfile pins.
+- [../testing/test_toolchain.py](../testing/test_toolchain.py): the uv and Python that local runs require are the ones the Dockerfile pins.
 
 ## Choices
 
@@ -66,7 +66,7 @@ This section covers [catalog](../catalog/README.md) too.
 - **uv 0.11.32**, the uv that wrote `uv.lock`: `pyproject.toml` requires it (`[tool.uv] required-version = "==0.11.32"`), so any other uv stops with an error, and the Dockerfile copies the same uv into the image. uv's installer can install a given version ([uv's installation docs](https://docs.astral.sh/uv/getting-started/installation/)).
 - **Python 3.13** (`requires-python = "==3.13.*"`; FastAPI 0.165.2 needs 3.11 or later). The images pin the patch, CPython 3.13.18. Local runs pin only the minor version: they use whichever CPython 3.13 uv finds, or downloads when there is none, so their patch can differ from the images'. This is a choice. uv 0.11.32 installs CPython only up to 3.13.14, and Docker Hub's `python:3.13.14-slim-trixie` was last updated on 2026-08-07 while `python:3.13.18-slim-trixie` was updated on 2026-11-28, so pinning both to 3.13.14 would trade the images' later fixes for a match. Once the pinned uv can install the images' patch, a `.python-version` file naming it in each service would pin local runs too.
 
-The Dockerfiles pin both images by digest: `python:3.13.18-slim-trixie` and `ghcr.io/astral-sh/uv:0.11.32`, each for linux/amd64 and linux/arm64. [tests/test_toolchain.py](tests/test_toolchain.py) checks that `required-version` and `requires-python` agree with them. The first time uv runs in a service, it creates `.venv` from `uv.lock`, so it needs the network unless uv's cache already holds the packages and a CPython 3.13 is installed.
+The Dockerfiles pin both images by digest: `python:3.13.18-slim-trixie` and `ghcr.io/astral-sh/uv:0.11.32`, each for linux/amd64 and linux/arm64. [services/testing/test_toolchain.py](../testing/test_toolchain.py) checks that `required-version` and `requires-python` agree with them, in each service. The first time uv runs in a service, it creates `.venv` from `uv.lock`, so it needs the network unless uv's cache already holds the packages and a CPython 3.13 is installed.
 
 ### Stack and dependencies
 
@@ -87,14 +87,14 @@ Each service is a uv project that is not installed as a package (`[tool.uv] pack
 
 ### The contract test
 
-Decision 10: "once a FastAPI service exists, a test checks that the OpenAPI it generates matches the file". What "matches" means is defined once, at the top of [tests/openapi_contract.py](tests/openapi_contract.py): the same OpenAPI version, title and version; the same paths and methods; for each operation the same operationId, the same parameters (name, location, required, schema), the same request body and the same response status codes and media types; and the same schemas once every `$ref` is resolved and `title`, `description` and `examples` are dropped. [tests/test_openapi_contract.py](tests/test_openapi_contract.py) shows that each kind of difference is caught and that only those three annotations are ignored. Each service's `tests/test_contract.py` runs the comparison on its own app and file.
+Decision 10: "once a FastAPI service exists, a test checks that the OpenAPI it generates matches the file". What "matches" means is defined once, at the top of [services/testing/openapi_contract.py](../testing/openapi_contract.py): the same OpenAPI version, title and version; the same paths and methods; for each operation the same operationId, the same parameters (name, location, required, schema), the same request body and the same response status codes and media types; and the same schemas once every `$ref` is resolved and `title`, `description` and `examples` are dropped. [services/testing/test_openapi_contract.py](../testing/test_openapi_contract.py) shows that each kind of difference is caught and that only those three annotations are ignored. Each service's `tests/test_contract.py` runs the comparison on its own app and file.
 
 ### Choices both services share
 
 - **The generated OpenAPI is not served**, nor are FastAPI's `/docs` and `/redoc` pages: the file is the contract (decision 10), and each service answers only its contract's paths. A path or method outside the contract gets FastAPI's default answer.
 - **No CORS headers.** The mock services in `tooling/preview` answer with `Access-Control-Allow-Origin: *` because the home view runs on another port. Whether the web app calls these services across origins, or through a same-origin proxy, is not settled, so neither service sends CORS headers yet.
 - **Local runs pin Python's minor version, not its patch**; [Toolchain](#toolchain) says why.
-- **The test helpers are in both services**, as identical files: `tests/openapi_contract.py`, `tests/test_openapi_contract.py` and `tests/test_toolchain.py`. A place both could share would be outside this track's folders.
+- **The test code both services share is in [services/testing](../testing/README.md)**: the contract helper, its own tests and the toolchain check. Each service's `pyproject.toml` puts that folder on pytest's `pythonpath` and in its `testpaths`, so each service's run uses and checks it. The images do not need it: each Dockerfile copies only the service's own code.
 - **Lint and type check**: ruff and mypy (strict) on the service code; the tests are run, not type-checked.
 - **pnpm wiring**: `services/*` is in `pnpm-workspace.yaml`, and each service's `package.json` runs its checks through uv, so the root `pnpm test` and `pnpm typecheck` include them. `pnpm-lock.yaml` lists the two services, with no dependencies.
 - **Versions**: the projects are `0.0.0`, like the workspace's packages; the API version is the contract's `info.version`, 1.0.0.
