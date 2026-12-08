@@ -47,6 +47,9 @@ export default defineConfig({
     },
   ],
   expect: { toHaveScreenshot: { maxDiffPixels: 0, threshold: 0, animations: 'disabled' } },
+  // Playwright starts both servers before any test, whichever project a run selects (a project
+  // cannot have a server of its own), so a run of either project needs both ports free
+  // (remote/README.md, Choices).
   webServer: [
     {
       command: `pnpm --filter @studio/app-home run build && pnpm --filter @studio/app-home exec vite preview --port ${GLASS_PORT} --strictPort`,
