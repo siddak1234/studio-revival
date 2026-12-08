@@ -1,6 +1,7 @@
 import type { AppProps, CapabilityClient, Photo } from '@studio/bridge'
 import { usePlaceZone } from '@studio/data/react'
 import { jpegUrl } from '@studio/media'
+import { useToast } from '@studio/ui'
 import { useEffect, useRef, useState } from 'react'
 import { atRest, type Browse, browse, rowsToLoad } from './library.ts'
 import { Photos, ROWS_SHOWN } from './Photos.tsx'
@@ -18,7 +19,7 @@ export default function PhotosApp({ onInput, client }: AppProps) {
   const zone = usePlaceZone()
   const { photos, loaded } = usePhotos(client)
   const [state, setState] = useState<Browse>(atRest)
-  const [toast, setToast] = useState<string | null>(null)
+  const [toast, showToast] = useToast(TOAST_MS)
   // The latest state and photos, for input that arrives before React draws the last.
   const latest = useRef({ state, photos, client })
   latest.current = { state, photos, client }
@@ -34,7 +35,7 @@ export default function PhotosApp({ onInput, client }: AppProps) {
         if (send !== null && client !== null) {
           client.photos.send(send).then(
             (phones) =>
-              setToast(
+              showToast(
                 phones === 0
                   ? 'No phone is connected'
                   : phones === 1
@@ -43,18 +44,13 @@ export default function PhotosApp({ onInput, client }: AppProps) {
               ),
             (error: unknown) => {
               console.error('The photo could not be sent:', error)
-              setToast('The photo could not be sent')
+              showToast('The photo could not be sent')
             },
           )
         }
       }),
-    [onInput],
+    [onInput, showToast],
   )
-  useEffect(() => {
-    if (toast === null) return
-    const timer = setTimeout(() => setToast(null), TOAST_MS)
-    return () => clearTimeout(timer)
-  }, [toast])
   // A photo that arrives above the focused one moves it down: the focus follows its photo, whose
   // id is noted each time the focus moves, before the list can change under it.
   const focusedId = useRef<string | null>(null)

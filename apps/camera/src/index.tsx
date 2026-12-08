@@ -1,5 +1,6 @@
 import { type AppProps, type CapabilityClient, type Photo, timestamp } from '@studio/bridge'
 import { encodePhoto, jpegUrl } from '@studio/media'
+import { useToast } from '@studio/ui'
 import { useEffect, useRef, useState } from 'react'
 import { Camera, type CameraMode, nextMode } from './Camera.tsx'
 
@@ -20,7 +21,7 @@ export default function CameraApp({ onInput, client }: AppProps) {
   const { stream, problem } = useCamera(client)
   const lastPhoto = useLastPhoto(client)
   const [flash, setFlash] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
+  const [toast, showToast] = useToast(TOAST_MS)
   const video = useRef<HTMLVideoElement | null>(null)
   const taking = useRef(false)
   // The latest mode and connection, for input that arrives before React draws the last.
@@ -36,10 +37,10 @@ export default function CameraApp({ onInput, client }: AppProps) {
       try {
         const photo = await encodePhoto(element, element.videoWidth, element.videoHeight)
         await client.photos.add({ ...photo, taken: timestamp(new Date()) })
-        setToast('Saved to Photos')
+        showToast('Saved to Photos')
       } catch (error) {
         console.error('The photo could not be kept:', error)
-        setToast('The photo could not be saved')
+        showToast('The photo could not be saved')
       } finally {
         taking.current = false
       }
@@ -51,19 +52,14 @@ export default function CameraApp({ onInput, client }: AppProps) {
       if (input.action !== 'select') return
       const { client, stream } = latest.current
       if (next === 'VIDEO') {
-        setToast('Recording video is not built yet')
+        showToast('Recording video is not built yet')
         return
       }
       const element = video.current
       if (client === null || stream === null || element === null || taking.current) return
       void take(client, element)
     })
-  }, [onInput])
-  useEffect(() => {
-    if (toast === null) return
-    const timer = setTimeout(() => setToast(null), TOAST_MS)
-    return () => clearTimeout(timer)
-  }, [toast])
+  }, [onInput, showToast])
   return (
     <Camera
       mode={mode}
