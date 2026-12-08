@@ -1,1 +1,17 @@
 .DS_Store
+
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+
+# Test output (baselines are kept: tooling/visual-regression/tests/*-snapshots/)
+coverage/
+test-results/
+playwright-report/
+
+# Device work: upstream tools are run from a local clone, never committed (they declare no license)
+device/provisioning/upstream/
+# Raw device readouts can carry serial numbers; only the redacted readout is committed
+device/provisioning/readouts/raw/

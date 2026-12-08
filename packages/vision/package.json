@@ -1,0 +1,17 @@
+{
+  "name": "@studio/vision",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The vision interface Track C builds against (plan p. 8): pose and segmentation results. Implementation arrives in Phase 4.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@studio/config": "workspace:*",
+    "typescript": "7.0.2"
+  }
+}

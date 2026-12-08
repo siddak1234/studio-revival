@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://studio-revival.local/app-manifest.schema.json",
+  "title": "AppManifest",
+  "description": "Each folder in apps/ carries one app.manifest.json. The home view's registry is generated from these at build time, so adding an app touches only its own folder (decision 4, docs/plan/README.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "label", "capabilities"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "label": { "type": "string", "minLength": 1 },
+    "entry": {
+      "type": "string",
+      "description": "Module that default-exports the app's root component. Defaults to src/index.tsx."
+    },
+    "shell": {
+      "type": "boolean",
+      "description": "True only for the home view, which mounts the other apps."
+    },
+    "capabilities": {
+      "type": "array",
+      "description": "Capability API areas this app may use. The host refuses any other (plan p. 11: the Capability API gates every access).",
+      "items": { "enum": ["camera", "mic", "display", "storage", "speaker"] },
+      "uniqueItems": true
+    }
+  }
+}

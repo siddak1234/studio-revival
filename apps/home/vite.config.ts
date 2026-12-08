@@ -1,0 +1,12 @@
+import { fileURLToPath } from 'node:url'
+import { appRegistry } from '@studio/config/app-registry'
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  // The one web bundle (decision 4): every app under apps/ is found through its manifest.
+  plugins: [react(), appRegistry({ appsDir: fileURLToPath(new URL('..', import.meta.url)) })],
+  resolve: { dedupe: ['react', 'react-dom'] },
+  // build.target stays Vite 8's default (Firefox 114 and later, WEB-27). Pin it to the glass's
+  // engine once decision 1 (docs/plan/README.md) picks that engine.
+})

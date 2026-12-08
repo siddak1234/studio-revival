@@ -11,7 +11,7 @@
 
 ## Work, from the plan
 
-1. **Scaffold the monorepo.** "One monorepo, workspaces by concern" (p. 6), with "a single package manager" (p. 9): pnpm (CLAUDE.md). `packages/config` holds the "shared tsconfig, lint, formatting" (p. 7). *Status 2026-12-07:* the folder tree from p. 7 is committed, empty. The pnpm workspace itself is not created yet.
+1. **Scaffold the monorepo.** "One monorepo, workspaces by concern" (p. 6), with "a single package manager" (p. 9): pnpm (CLAUDE.md). `packages/config` holds the "shared tsconfig, lint, formatting" (p. 7). *Status 2026-12-07:* done; see [What Phase 0 built](#what-phase-0-built).
 2. **Write CLAUDE.md.** *Status 2026-12-07:* done, copied verbatim from pp. 22-23, with `AGENTS.md` pointing to it (p. 23).
 3. **Pin toolchains.** "Pinned toolchains, a single package manager, no dependency added without a measured reason" (p. 9). The tools the plan names, with no versions: pnpm and TypeScript (strict) (CLAUDE.md); React (p. 9); Rust and wasm-pack (pp. 10, 18); Kotlin and Gradle for `glass-host` (pp. 10, 18); Python and FastAPI (p. 10); Docker for local services (p. 18).
 4. **Stand up the design system** in `packages/ui`: "design system: Apple-like tokens, components, motion" (p. 7); "One source of tokens, components, motion; consumed by every app" (p. 10); "we build our own motion in packages/ui rather than copy theirs" (p. 14). "Six boards are the visual spec for this build" (p. 11). Decided: "Round original icons in rows of 4, 5 and 4 on black; no Apple artwork on the device" (p. 2). The four rules the glass imposes on every board (p. 13) are in [Rules every section follows](README.md#rules-every-section-follows).
@@ -25,6 +25,41 @@
 ## Gate
 
 "contracts frozen, mocks in place, pnpm dev runs the shell on the Mac" (p. 21). The roadmap figure words it "contracts and mocks frozen" (p. 20).
+
+## What Phase 0 built
+
+Built on 2026-12-07, after the owner decided items 10, 12, 14 and 19 (engine) in [Decisions for the owner](README.md#decisions-for-the-owner).
+
+| Work item | Where |
+|---|---|
+| 1. Monorepo | pnpm 12.26.0 workspace (`package.json`, `pnpm-workspace.yaml`); `packages/config` holds the shared tsconfig (`tsconfig.base.json`, strict), Biome lint and format (`biome.base.json`) and the app registry |
+| 3. Toolchains | Pinned: Node 24.13.0 (`.node-version`), pnpm 12.26.0 (`packageManager`), TypeScript 7.0.2, React 19.3.1, Vite 8.4.1, Vitest 5.1.2, Biome 2.6.10, Playwright 1.56.1. Not installed yet, with the phase that first needs them: Kotlin, Gradle, JDK 17 and the Android SDK (Phase 2); Python and FastAPI, Docker (when a service is built); Rust and wasm-pack (only after a profile, [FUP3-47](../research/findings.md#fup3-47)) |
+| 4. Design system | `packages/ui`: tokens, components (Screen, AppIcon, Rail, PageDots, AppPlaceholder) and the 13 board icons, all measured from the Home view board; static Inter 500, 600 and 700 |
+| 5. Contracts | Capability API and Control protocol: `packages/bridge/contracts/glass.schema.json`, generated types and typed clients. Service specs: `services/catalog`, `services/tryon` and `services/weather-proxy`, each `openapi.yaml`. The vision interface's types: `packages/vision` |
+| 6. Mocks | `tooling/preview/mock`: a mock host that serves both contracts as glass-host will, gated by each app's manifest, and mock services at `/api/<service>/` |
+| 7. `pnpm dev` | Starts the home view (port 5173) and the preview harness (port 5174), which frames it at 1080x1920 with a dev remote panel |
+| Tests | `pnpm test` (unit and contract tests); `pnpm test:visual` (the home view at 1080x1920 against its baseline) |
+
+**Choices made while building, inside the plan and the decisions above.** Each can be changed before Phase 3:
+
+- **Least capability.** An app's manifest lists only the capabilities it uses. The placeholder apps and the shell use none yet, so none is listed; whether the shell keeps the display awake is not decided.
+- **Icons open apps by exact label.** Clock, Weather, Calendar and Closet open their apps. Gallery opens nothing, because which app it is waits for the first-page lineup (p. 2).
+- **Focus.** The board at rest shows no focused icon (focus is its hover state), so the shell shows none until the first arrow. Up and down keep the column index between rows, so down then up returns to the same icon. Select opens an app; Back and Home close it. Play or pause, Voice and volume do nothing yet.
+- **No host-to-remote state message.** The remote board shows only "Connected", which the handshake already gives.
+- **No order spec.** The store and the checkout handoff are undecided ([decision 21](README.md#decisions-for-the-owner)), so the order webhook's contract waits for them.
+- **weather-proxy keeps NWS's field names.** It "caches + normalizes NWS" (p. 7), so its response is NWS's forecast periods, cut to the fields listed in its spec. The mock's data was recorded from api.weather.gov for NWS's own example point.
+- **Build target.** Vite 8's default (Firefox 114 and later) until decision 1 picks the glass's engine ([WEB-27](../research/findings.md#web-27)).
+- **Visual baselines** are our own render in Playwright's Firefox 143 beta on macOS (decision 19). They catch regressions on the Mac; they are not the boards.
+
+## Gate evidence
+
+"contracts frozen, mocks in place, pnpm dev runs the shell on the Mac" (p. 21), checked on 2026-12-07:
+
+- **Contracts frozen:** `glass.schema.json` (version 1) and the three `openapi.yaml` files are in this commit. Contract tests: `packages/bridge` (31 tests: the schema accepts and rejects messages; the clients against a host), `tooling/preview` (14 tests: the mock host against the schema and the clients; each mock service against its spec).
+- **Mocks in place:** `tooling/preview/mock`, tested as above.
+- **`pnpm dev` runs the shell:** `pnpm dev`, then Playwright drove http://localhost:5174. The iframe measured 1080x1920. The dev remote connected. Right, Down and Enter focused and opened Clock. Esc returned to the home view. C opened Closet. The mock catalog and weather-proxy answered 200. There were no errors.
+- **All checks:** `pnpm lint`, `pnpm typecheck` (12 packages), `pnpm test` (61 tests), `pnpm build` and `pnpm test:visual` pass.
+
 
 ## Research that bears on this section
 

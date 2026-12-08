@@ -1,0 +1,29 @@
+{
+  "name": "@studio/app-home",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The home view: the shell that mounts the other apps (plan p. 8). Builds the one web bundle.",
+  "scripts": {
+    "dev": "vite --port 5173 --strictPort",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.node.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@studio/bridge": "workspace:*",
+    "@studio/ui": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@studio/config": "workspace:*",
+    "@types/react": "19.3.3",
+    "@types/node": "24.19.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}

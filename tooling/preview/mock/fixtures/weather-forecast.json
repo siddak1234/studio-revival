@@ -1,0 +1,45 @@
+{
+  "updateTime": "2026-12-08T04:41:30+00:00",
+  "periods": [
+    {
+      "number": 1,
+      "name": "Tonight",
+      "startTime": "2026-12-07T23:00:00-06:00",
+      "endTime": "2026-12-08T06:00:00-06:00",
+      "isDaytime": false,
+      "temperature": 23,
+      "temperatureUnit": "F",
+      "shortForecast": "Mostly Cloudy"
+    },
+    {
+      "number": 2,
+      "name": "Tuesday",
+      "startTime": "2026-12-08T06:00:00-06:00",
+      "endTime": "2026-12-08T18:00:00-06:00",
+      "isDaytime": true,
+      "temperature": 46,
+      "temperatureUnit": "F",
+      "shortForecast": "Sunny"
+    },
+    {
+      "number": 3,
+      "name": "Tuesday Night",
+      "startTime": "2026-12-08T18:00:00-06:00",
+      "endTime": "2026-12-09T06:00:00-06:00",
+      "isDaytime": false,
+      "temperature": 25,
+      "temperatureUnit": "F",
+      "shortForecast": "Mostly Clear"
+    },
+    {
+      "number": 4,
+      "name": "Wednesday",
+      "startTime": "2026-12-09T06:00:00-06:00",
+      "endTime": "2026-12-09T18:00:00-06:00",
+      "isDaytime": true,
+      "temperature": 48,
+      "temperatureUnit": "F",
+      "shortForecast": "Sunny"
+    }
+  ]
+}

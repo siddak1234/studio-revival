@@ -1,0 +1,84 @@
+import type { Input } from '@studio/bridge'
+import { boardIcons } from '@studio/ui'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { gridRows, type HomeState, iconAppIds, initialState, step } from '../src/navigation.ts'
+import Shell, { type ShellApp } from '../src/Shell.tsx'
+
+const placeholder = () => Promise.resolve({ default: () => null })
+const apps: ShellApp[] = [
+  { manifest: { id: 'calendar', label: 'Calendar' }, load: placeholder },
+  { manifest: { id: 'clock', label: 'Clock' }, load: placeholder },
+  { manifest: { id: 'closet', label: 'Closet' }, load: placeholder },
+  { manifest: { id: 'photos', label: 'Photos' }, load: placeholder },
+  { manifest: { id: 'weather', label: 'Weather' }, load: placeholder },
+]
+const iconApps = iconAppIds(apps)
+const appIds = new Set(apps.map((app) => app.manifest.id))
+const run = (inputs: Input[], from: HomeState = initialState) =>
+  inputs.reduce((state, input) => step(state, input, iconApps, appIds), from)
+const at = (label: string) => boardIcons.findIndex((icon) => icon.label === label)
+
+describe('home view grid', () => {
+  it('has the board rows of 4, 5 and 4 over all 13 board icons', () => {
+    expect(gridRows.map((row) => row.length)).toEqual([4, 5, 4])
+    expect(gridRows.flat()).toEqual(boardIcons.map((_, index) => index))
+  })
+
+  it('opens apps from icons whose label matches a manifest, and leaves the rest unmapped', () => {
+    const mapped = boardIcons.flatMap((icon, index) => (iconApps[index] ? [icon.label] : []))
+    expect(mapped).toEqual(['Weather', 'Clock', 'Closet', 'Calendar'])
+  })
+})
+
+describe('remote navigation', () => {
+  it('shows no focus until the first move, like the board at rest', () => {
+    expect(run([]).focus).toBeNull()
+    expect(run([{ action: 'select' }])).toEqual(initialState)
+    expect(run([{ action: 'right' }]).focus).toBe(0)
+  })
+
+  it('moves within a row and stops at its ends', () => {
+    expect(run([{ action: 'right' }, { action: 'left' }, { action: 'left' }]).focus).toBe(0)
+    const end = run([{ action: 'right' }, ...Array(6).fill({ action: 'right' })])
+    expect(end.focus).toBe(3)
+  })
+
+  it('keeps the column index between rows, so down then up comes back', () => {
+    const down = run([{ action: 'right' }, { action: 'right' }, { action: 'down' }])
+    expect(down.focus).toBe(gridRows[1]?.[1])
+    expect(run([{ action: 'up' }], down).focus).toBe(1)
+    const lastOfMiddle = { focus: gridRows[1]?.[4] ?? null, open: null }
+    expect(run([{ action: 'up' }], lastOfMiddle).focus).toBe(gridRows[0]?.[3])
+    expect(run([{ action: 'up' }], { focus: 0, open: null }).focus).toBe(0)
+  })
+
+  it('opens the focused app on select and closes it on back or home', () => {
+    const clock = { focus: at('Clock'), open: null }
+    const opened = run([{ action: 'select' }], clock)
+    expect(opened.open).toBe('clock')
+    expect(run([{ action: 'left' }], opened)).toEqual(opened)
+    expect(run([{ action: 'back' }], opened)).toEqual(clock)
+    expect(run([{ action: 'home' }], opened)).toEqual(clock)
+  })
+
+  it('does nothing on select for an icon with no app', () => {
+    const gallery = { focus: at('Gallery'), open: null }
+    expect(run([{ action: 'select' }], gallery)).toEqual(gallery)
+  })
+
+  it("opens a registered app by id (the remote board's Open Closet) and ignores unknown ids", () => {
+    expect(run([{ action: 'openApp', app: 'closet' }]).open).toBe('closet')
+    expect(run([{ action: 'openApp', app: 'nope' }])).toEqual(initialState)
+  })
+})
+
+describe('Shell', () => {
+  it('renders the board: 13 icons with no focus, the rail with Apps active, and two page dots', () => {
+    const html = renderToStaticMarkup(<Shell apps={apps} />)
+    expect(html.match(/data-icon="/g)).toHaveLength(13)
+    expect(html).not.toContain('data-focused="true"')
+    expect(html).toContain('aria-label="Apps" aria-current="page"')
+    expect(html).toContain('aria-label="Page 1 of 2"')
+  })
+})

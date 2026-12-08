@@ -1,0 +1,7 @@
+{
+  "id": "home",
+  "label": "Home view",
+  "entry": "src/Shell.tsx",
+  "shell": true,
+  "capabilities": []
+}

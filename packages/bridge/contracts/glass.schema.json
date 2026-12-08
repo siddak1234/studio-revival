@@ -1,0 +1,474 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "glass.schema.json",
+  "title": "GlassContracts",
+  "description": "The two device contracts, served by glass-host's local WebSocket server (decision 3, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.",
+  "$defs": {
+    "AppId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "RequestId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "Level": { "type": "number", "minimum": 0, "maximum": 1 },
+
+    "Welcome": {
+      "title": "Welcome",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "version"],
+      "properties": { "kind": { "const": "welcome" }, "version": { "const": 1 } }
+    },
+
+    "PermissionStatus": {
+      "title": "PermissionStatus",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["available", "permission"],
+      "properties": {
+        "available": { "type": "boolean" },
+        "permission": { "enum": ["granted", "denied", "prompt"] }
+      }
+    },
+    "DisplayInfo": {
+      "title": "DisplayInfo",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height", "density", "orientation"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "density": { "type": ["number", "null"] },
+        "orientation": { "enum": ["portrait", "landscape"] }
+      }
+    },
+    "KeepAwake": {
+      "title": "KeepAwake",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on"],
+      "properties": { "on": { "type": "boolean" } }
+    },
+    "StorageValue": {
+      "title": "StorageValue",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value"],
+      "properties": { "value": { "type": ["string", "null"], "maxLength": 65536 } }
+    },
+    "Volume": {
+      "title": "Volume",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level"],
+      "properties": { "level": { "$ref": "#/$defs/Level" } }
+    },
+    "Empty": {
+      "title": "Empty",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "StorageKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+
+    "CapabilityHello": {
+      "title": "CapabilityHello",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "protocol", "version", "app"],
+      "properties": {
+        "kind": { "const": "hello" },
+        "protocol": { "const": "capability" },
+        "version": { "const": 1 },
+        "app": { "$ref": "#/$defs/AppId" }
+      }
+    },
+    "CapabilityRequest": {
+      "title": "CapabilityRequest",
+      "description": "One variant per capability operation. Camera and mic frames never cross this bridge: the engine captures them itself, and this API carries permission and state only (FUP1-03).",
+      "oneOf": [
+        { "$ref": "#/$defs/CameraStatusRequest" },
+        { "$ref": "#/$defs/CameraRequestRequest" },
+        { "$ref": "#/$defs/MicStatusRequest" },
+        { "$ref": "#/$defs/MicRequestRequest" },
+        { "$ref": "#/$defs/DisplayInfoRequest" },
+        { "$ref": "#/$defs/DisplayKeepAwakeRequest" },
+        { "$ref": "#/$defs/StorageGetRequest" },
+        { "$ref": "#/$defs/StorageSetRequest" },
+        { "$ref": "#/$defs/StorageRemoveRequest" },
+        { "$ref": "#/$defs/SpeakerGetVolumeRequest" },
+        { "$ref": "#/$defs/SpeakerSetVolumeRequest" }
+      ]
+    },
+    "CameraStatusRequest": {
+      "title": "CameraStatusRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "camera" },
+        "op": { "const": "status" }
+      }
+    },
+    "CameraRequestRequest": {
+      "title": "CameraRequestRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "camera" },
+        "op": { "const": "request" }
+      }
+    },
+    "MicStatusRequest": {
+      "title": "MicStatusRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "mic" },
+        "op": { "const": "status" }
+      }
+    },
+    "MicRequestRequest": {
+      "title": "MicRequestRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "mic" },
+        "op": { "const": "request" }
+      }
+    },
+    "DisplayInfoRequest": {
+      "title": "DisplayInfoRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "display" },
+        "op": { "const": "info" }
+      }
+    },
+    "DisplayKeepAwakeRequest": {
+      "title": "DisplayKeepAwakeRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op", "args"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "display" },
+        "op": { "const": "keepAwake" },
+        "args": { "$ref": "#/$defs/KeepAwake" }
+      }
+    },
+    "StorageGetRequest": {
+      "title": "StorageGetRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op", "args"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "storage" },
+        "op": { "const": "get" },
+        "args": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key"],
+          "properties": { "key": { "$ref": "#/$defs/StorageKey" } }
+        }
+      }
+    },
+    "StorageSetRequest": {
+      "title": "StorageSetRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op", "args"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "storage" },
+        "op": { "const": "set" },
+        "args": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key", "value"],
+          "properties": {
+            "key": { "$ref": "#/$defs/StorageKey" },
+            "value": { "type": "string", "maxLength": 65536 }
+          }
+        }
+      }
+    },
+    "StorageRemoveRequest": {
+      "title": "StorageRemoveRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op", "args"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "storage" },
+        "op": { "const": "remove" },
+        "args": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key"],
+          "properties": { "key": { "$ref": "#/$defs/StorageKey" } }
+        }
+      }
+    },
+    "SpeakerGetVolumeRequest": {
+      "title": "SpeakerGetVolumeRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "speaker" },
+        "op": { "const": "getVolume" }
+      }
+    },
+    "SpeakerSetVolumeRequest": {
+      "title": "SpeakerSetVolumeRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op", "args"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "speaker" },
+        "op": { "const": "setVolume" },
+        "args": { "$ref": "#/$defs/Volume" }
+      }
+    },
+    "CapabilityResponse": {
+      "title": "CapabilityResponse",
+      "oneOf": [{ "$ref": "#/$defs/CapabilitySuccess" }, { "$ref": "#/$defs/CapabilityFailure" }]
+    },
+    "CapabilitySuccess": {
+      "title": "CapabilitySuccess",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "result": {
+          "anyOf": [
+            { "$ref": "#/$defs/PermissionStatus" },
+            { "$ref": "#/$defs/DisplayInfo" },
+            { "$ref": "#/$defs/KeepAwake" },
+            { "$ref": "#/$defs/StorageValue" },
+            { "$ref": "#/$defs/Volume" },
+            { "$ref": "#/$defs/Empty" }
+          ]
+        }
+      }
+    },
+    "CapabilityFailure": {
+      "title": "CapabilityFailure",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "error"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": false },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": {
+              "description": "denied: the app's manifest does not list this capability (the Capability API gates every access, plan p. 11).",
+              "enum": ["denied", "unsupported", "invalid", "unavailable", "internal"]
+            },
+            "message": { "type": "string" }
+          }
+        }
+      }
+    },
+    "CapabilityEvent": {
+      "title": "CapabilityEvent",
+      "oneOf": [
+        { "$ref": "#/$defs/ControlEvent" },
+        { "$ref": "#/$defs/CameraEvent" },
+        { "$ref": "#/$defs/MicEvent" },
+        { "$ref": "#/$defs/DisplayEvent" },
+        { "$ref": "#/$defs/SpeakerEvent" }
+      ]
+    },
+    "ControlEvent": {
+      "title": "ControlEvent",
+      "description": "A paired phone remote's input, relayed by the host to the UI.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "topic", "data"],
+      "properties": {
+        "kind": { "const": "event" },
+        "topic": { "const": "control" },
+        "data": { "$ref": "#/$defs/Input" }
+      }
+    },
+    "CameraEvent": {
+      "title": "CameraEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "topic", "data"],
+      "properties": {
+        "kind": { "const": "event" },
+        "topic": { "const": "camera" },
+        "data": { "$ref": "#/$defs/PermissionStatus" }
+      }
+    },
+    "MicEvent": {
+      "title": "MicEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "topic", "data"],
+      "properties": {
+        "kind": { "const": "event" },
+        "topic": { "const": "mic" },
+        "data": { "$ref": "#/$defs/PermissionStatus" }
+      }
+    },
+    "DisplayEvent": {
+      "title": "DisplayEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "topic", "data"],
+      "properties": {
+        "kind": { "const": "event" },
+        "topic": { "const": "display" },
+        "data": { "$ref": "#/$defs/DisplayInfo" }
+      }
+    },
+    "SpeakerEvent": {
+      "title": "SpeakerEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "topic", "data"],
+      "properties": {
+        "kind": { "const": "event" },
+        "topic": { "const": "speaker" },
+        "data": { "$ref": "#/$defs/Volume" }
+      }
+    },
+    "CapabilityMessage": {
+      "title": "CapabilityMessage",
+      "description": "Every message on the UI <-> host socket.",
+      "oneOf": [
+        { "$ref": "#/$defs/CapabilityHello" },
+        { "$ref": "#/$defs/Welcome" },
+        { "$ref": "#/$defs/CapabilityRequest" },
+        { "$ref": "#/$defs/CapabilityResponse" },
+        { "$ref": "#/$defs/CapabilityEvent" }
+      ]
+    },
+
+    "Input": {
+      "title": "Input",
+      "description": "What the phone remote board can send (plan p. 13): the touch surface ('Swipe to move · tap to select' on the board), Back, Home, Play/pause, Voice, Open Closet and volume.",
+      "oneOf": [
+        {
+          "title": "KeyInput",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action"],
+          "properties": {
+            "action": {
+              "enum": [
+                "up",
+                "down",
+                "left",
+                "right",
+                "select",
+                "back",
+                "home",
+                "playPause",
+                "voice",
+                "volumeUp",
+                "volumeDown"
+              ]
+            }
+          }
+        },
+        {
+          "title": "OpenAppInput",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action", "app"],
+          "properties": {
+            "action": { "const": "openApp" },
+            "app": { "$ref": "#/$defs/AppId" }
+          }
+        }
+      ]
+    },
+    "ControlHello": {
+      "title": "ControlHello",
+      "description": "First message from a remote. The pairing token comes from the QR code shown on the mirror (plan p. 18); its format is set in Phase 3.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "protocol", "version", "pairingToken"],
+      "properties": {
+        "kind": { "const": "hello" },
+        "protocol": { "const": "control" },
+        "version": { "const": 1 },
+        "pairingToken": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "ControlInputMessage": {
+      "title": "ControlInputMessage",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "input"],
+      "properties": { "kind": { "const": "input" }, "input": { "$ref": "#/$defs/Input" } }
+    },
+    "ControlDenied": {
+      "title": "ControlDenied",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "reason"],
+      "properties": {
+        "kind": { "const": "denied" },
+        "reason": { "enum": ["bad-token", "version", "not-paired"] }
+      }
+    },
+    "ControlMessage": {
+      "title": "ControlMessage",
+      "description": "Every message on the remote <-> host socket (the plan's Control protocol, a typed WebSocket message set, p. 6).",
+      "oneOf": [
+        { "$ref": "#/$defs/ControlHello" },
+        { "$ref": "#/$defs/ControlInputMessage" },
+        { "$ref": "#/$defs/Welcome" },
+        { "$ref": "#/$defs/ControlDenied" }
+      ]
+    }
+  }
+}

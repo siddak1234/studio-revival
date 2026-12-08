@@ -1,0 +1,82 @@
+openapi: 3.1.0
+info:
+  title: weather-proxy
+  version: 1.0.0
+  description: >-
+    Caches and normalizes the US National Weather Service forecast for the weather app (plan
+    pp. 7, 14). The forecast is NWS's own 12-hour periods, reduced to the fields below and keeping
+    NWS's field names. NWS covers only the United States and its territories (decision 8,
+    docs/plan/README.md); whether the app needs this proxy is decision 16.
+paths:
+  /forecast:
+    get:
+      operationId: getForecast
+      summary: The NWS forecast for a point.
+      parameters:
+        - name: latitude
+          in: query
+          required: true
+          schema: { type: number, minimum: -90, maximum: 90 }
+        - name: longitude
+          in: query
+          required: true
+          schema: { type: number, minimum: -180, maximum: 180 }
+      responses:
+        "200":
+          description: The forecast, from NWS /points then /gridpoints/{wfo}/{x},{y}/forecast.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Forecast" }
+        "400":
+          description: Latitude or longitude missing or out of range.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: NWS has no forecast for the point (outside its coverage).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "502":
+          description: NWS did not answer or answered with an error.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+components:
+  schemas:
+    Forecast:
+      type: object
+      additionalProperties: false
+      required: [updateTime, periods]
+      properties:
+        updateTime:
+          description: NWS properties.updateTime.
+          type: string
+          format: date-time
+        periods:
+          type: array
+          items: { $ref: "#/components/schemas/ForecastPeriod" }
+    ForecastPeriod:
+      description: One NWS forecast period, with NWS's field names.
+      type: object
+      additionalProperties: false
+      required:
+        [number, name, startTime, endTime, isDaytime, temperature, temperatureUnit, shortForecast]
+      properties:
+        number: { type: integer, minimum: 1 }
+        name: { type: string }
+        startTime: { type: string, format: date-time }
+        endTime: { type: string, format: date-time }
+        isDaytime: { type: boolean }
+        temperature: { type: number }
+        temperatureUnit: { enum: [F, C] }
+        shortForecast: { type: string }
+    Problem:
+      description: An RFC 9457 problem document.
+      type: object
+      required: [title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }

@@ -13,6 +13,16 @@ Owner-controlled revival of a discontinued Studio Mirror (Gen 1: Qualcomm APQ801
 
 ## Status
 
-Phase 0 (Groundwork) has not started. The folders are the plan's scaffold and are empty; the commands listed in CLAUDE.md do not exist yet. Phase 0 creates them.
+Phase 0 (Groundwork) is built: the workspace, the design system, the contracts, the mocks and the 1080x1920 preview. What it built and its gate evidence: [docs/plan/phase-0-groundwork.md](docs/plan/phase-0-groundwork.md#what-phase-0-built). Phase 1 needs the Mirror connected to the Mac by micro-USB.
+
+## Run it on a Mac
+
+```sh
+corepack enable        # once: provides the pinned pnpm
+pnpm install
+pnpm dev               # then open http://localhost:5174
+```
+
+The preview frames the home view at 1080x1920. The dev remote panel, or the arrow keys, Enter and Esc, stand in for the phone remote. `pnpm test` runs the unit and contract tests. `pnpm test:visual` needs Playwright's Firefox 143 beta once: `pnpm --filter @studio/visual-regression exec playwright install firefox-beta`.
 
 Research found facts that conflict with parts of the plan. They are listed as decisions for the owner in [docs/plan/README.md](docs/plan/README.md#decisions-for-the-owner); the plan and CLAUDE.md are unchanged until those are decided.

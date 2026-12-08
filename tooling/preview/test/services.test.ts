@@ -1,0 +1,119 @@
+import { readFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import Ajv2020 from 'ajv/dist/2020.js'
+import addFormats from 'ajv-formats'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
+import { mockedOperations, servicesMiddleware } from '../mock/services.ts'
+
+interface OpenApi {
+  openapi: string
+  info: { title: string; version: string }
+  paths: Record<
+    string,
+    Record<string, { responses: Record<string, { content?: Record<string, { schema?: object }> }> }>
+  >
+  components?: { schemas?: Record<string, object> }
+}
+
+const specFor = (service: string) =>
+  parse(
+    readFileSync(new URL(`../../../services/${service}/openapi.yaml`, import.meta.url), 'utf8'),
+  ) as OpenApi
+
+/** Compiles one response schema of an OpenAPI 3.1 document (its schemas are JSON Schema 2020-12). */
+function validator(spec: OpenApi, path: string, method: string, status: string, type: string) {
+  const schema = spec.paths[path]?.[method]?.responses[status]?.content?.[type]?.schema
+  if (!schema)
+    throw new Error(`${spec.info.title}: no ${status} ${type} schema for ${method} ${path}`)
+  const ajv = new Ajv2020({ strict: true, allowUnionTypes: true })
+  addFormats(ajv)
+  const rewrite = (value: object) =>
+    JSON.parse(JSON.stringify(value).replaceAll('#/components/schemas/', '#/$defs/')) as object
+  return ajv.compile({ ...rewrite(schema), $defs: rewrite(spec.components?.schemas ?? {}) })
+}
+
+let server: Server
+let base: string
+beforeAll(async () => {
+  const middleware = servicesMiddleware()
+  server = createServer((req, res) =>
+    middleware(req, res, () => {
+      res.statusCode = 500
+      res.end()
+    }),
+  )
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`
+})
+afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())))
+
+describe('service specs', () => {
+  it.each(Object.entries(mockedOperations))(
+    '%s is OpenAPI 3.1 and lists every mocked operation',
+    (service, operations) => {
+      const spec = specFor(service)
+      expect(spec.openapi).toBe('3.1.0')
+      expect(spec.info.title).toBe(service)
+      const inSpec = Object.entries(spec.paths).flatMap(([path, methods]) =>
+        Object.keys(methods).map((method) => `${method.toUpperCase()} ${path}`),
+      )
+      expect(inSpec.sort()).toEqual([...operations].sort())
+    },
+  )
+})
+
+describe('mock services match their specs', () => {
+  it('catalog: GET /categories', async () => {
+    const response = await fetch(`${base}/catalog/categories`)
+    expect(response.status).toBe(200)
+    const body: unknown = await response.json()
+    const validate = validator(specFor('catalog'), '/categories', 'get', '200', 'application/json')
+    expect(validate(body), JSON.stringify(validate.errors)).toBe(true)
+    expect(
+      (body as { categories: Array<{ label: string }> }).categories.map((c) => c.label),
+    ).toEqual(['Dresses', 'Tops', 'Bottoms', 'Shoes'])
+  })
+
+  it('weather-proxy: GET /forecast, and 400 without coordinates', async () => {
+    const spec = specFor('weather-proxy')
+    const ok = await fetch(`${base}/weather-proxy/forecast?latitude=39.7456&longitude=-97.0892`)
+    expect(ok.status).toBe(200)
+    const validate = validator(spec, '/forecast', 'get', '200', 'application/json')
+    const body: unknown = await ok.json()
+    expect(validate(body), JSON.stringify(validate.errors)).toBe(true)
+    const bad = await fetch(`${base}/weather-proxy/forecast?latitude=200`)
+    expect(bad.status).toBe(400)
+    expect(bad.headers.get('content-type')).toBe('application/problem+json')
+    const problem = validator(spec, '/forecast', 'get', '400', 'application/problem+json')
+    expect(problem(await bad.json())).toBe(true)
+  })
+
+  it('tryon: POST /renders returns a JPEG, and 400 for an unknown item', async () => {
+    const jpeg = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9,
+    ])
+    const form = (itemId: string) => {
+      const data = new FormData()
+      data.set('frame', new Blob([jpeg], { type: 'image/jpeg' }), 'frame.jpg')
+      data.set('itemId', itemId)
+      data.set('colorId', 'sage')
+      return data
+    }
+    const ok = await fetch(`${base}/tryon/renders`, { method: 'POST', body: form('wrap-dress') })
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get('content-type')).toBe('image/jpeg')
+    expect(new Uint8Array(await ok.arrayBuffer())).toEqual(jpeg)
+    const bad = await fetch(`${base}/tryon/renders`, { method: 'POST', body: form('nope') })
+    expect(bad.status).toBe(400)
+    const problem = validator(
+      specFor('tryon'),
+      '/renders',
+      'post',
+      '400',
+      'application/problem+json',
+    )
+    expect(problem(await bad.json())).toBe(true)
+  })
+})
