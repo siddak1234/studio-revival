@@ -23,7 +23,8 @@ export default defineConfig<HostOption>(mockHostConfig, {
   webServer: {
     command: `./gradlew --no-daemon --quiet :core:runDevHost --args="--ui-port ${devPorts.glassHostUi} --remote-port ${devPorts.glassHostRemote}"`,
     cwd: fileURLToPath(new URL('../../device/glass-host', import.meta.url)),
-    // Playwright waits on one port: /remote's, the second of the two listeners the dev host starts.
+    // Playwright waits on one port, /remote's: GlassServer.start binds /ui and starts /remote only
+    // once /ui listens, so when /remote accepts connections, /ui does too.
     port: devPorts.glassHostRemote,
     reuseExistingServer: false,
     // A first run may download Gradle and the dependencies, and compiles the core.
