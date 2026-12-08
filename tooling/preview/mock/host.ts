@@ -27,7 +27,7 @@ export const isControlMessage = ajv.compile<ControlMessage>({
   $ref: 'glass.schema.json#/$defs/ControlMessage',
 })
 const isRequestId = ajv.compile<string>({ $ref: 'glass.schema.json#/$defs/RequestId' })
-const isPairingToken = ajv.compile<string>({ $ref: 'glass.schema.json#/$defs/PairingToken' })
+const isControlHello = ajv.compile({ $ref: 'glass.schema.json#/$defs/ControlHello' })
 
 /** The longest error message the contract allows (glass.schema.json, ErrorMessage). */
 const MESSAGE_LIMIT = (schema as { $defs: { ErrorMessage: { maxLength: number } } }).$defs
@@ -92,12 +92,14 @@ function capabilityRefusal(hello: RefusedHello) {
   return hello.protocol === 'capability' && otherVersion(hello) ? 'version' : 'invalid'
 }
 
-/** Why a Control protocol hello that fails the schema is refused (glass.schema.json). */
+/**
+ * Why a Control protocol hello that fails the schema is refused (glass.schema.json, ControlDenied):
+ * bad-token only when the token is its one fault, so the same hello with a well-formed token passes.
+ */
 function controlRefusal(hello: RefusedHello) {
   if (hello.protocol !== 'control') return 'invalid'
   if (otherVersion(hello)) return 'version'
-  if (hello.version !== 1) return 'invalid'
-  return isPairingToken(hello.pairingToken) ? 'invalid' : 'bad-token'
+  return isControlHello({ ...hello, pairingToken: 'x' }) ? 'bad-token' : 'invalid'
 }
 
 /**
@@ -191,7 +193,8 @@ export function createMockHost(options: MockHostOptions) {
           if (!isCapabilityMessage(message)) {
             const m = message as (RefusedHello & { kind?: unknown }) | null
             if (m?.kind === 'hello') {
-              connection.send({ kind: 'denied', reason: capabilityRefusal(m) })
+              // A first hello is refused; a second, whatever it holds, closes the socket.
+              if (app === null) connection.send({ kind: 'denied', reason: capabilityRefusal(m) })
               end()
               return
             }
@@ -243,9 +246,11 @@ export function createMockHost(options: MockHostOptions) {
       }
       return {
         receive(message) {
+          const isHello = (message as { kind?: unknown } | null)?.kind === 'hello'
+          // After welcome the host sends the remote nothing: a second hello closes the socket.
+          if (paired && isHello) return connection.close()
           if (!isControlMessage(message)) {
-            const m = message as (RefusedHello & { kind?: unknown }) | null
-            if (m?.kind === 'hello') refuse(controlRefusal(m))
+            if (isHello) refuse(controlRefusal(message as RefusedHello))
             return
           }
           if (message.kind === 'hello') {

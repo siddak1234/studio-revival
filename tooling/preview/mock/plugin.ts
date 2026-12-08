@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { fileURLToPath } from 'node:url'
+import { MESSAGE_LIMITS } from '@studio/bridge'
 import type { AppManifest } from '@studio/config/app-manifest'
 import { discoverApps } from '@studio/config/app-registry'
 import { defaultAllowedOrigins, type Plugin } from 'vite'
@@ -10,13 +11,6 @@ import { type Connection, createMockHost, type MockHost, requestIdOf } from './h
 import { servicesMiddleware } from './services.ts'
 
 const appsDir = fileURLToPath(new URL('../../../apps', import.meta.url))
-
-/**
- * The largest message the mock accepts. The contract's largest is a storage value of 65,536
- * characters (glass.schema.json). JSON can write a character outside the Basic Multilingual
- * Plane as two \u escapes, 12 bytes, so that message can reach about 786,500 bytes.
- */
-export const MAX_MESSAGE_BYTES = 1024 * 1024
 
 const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i
 
@@ -50,15 +44,19 @@ interface UpgradeSource {
 }
 
 /**
- * Serves `host` on the /ui and /remote WebSocket upgrades of `server`. Nothing a page sends can
- * stop the server: a failure ends the one socket or upgrade it came from.
+ * Serves `host` on the /ui and /remote WebSocket upgrades of `server`, each with the contract's
+ * message limit (MESSAGE_LIMITS). Nothing a page sends can stop the server: a failure inside the
+ * mock answers a request with `internal`, or ends the one socket or upgrade it came from.
  */
 export function serveMockHost(
   server: UpgradeSource,
   host: MockHost,
   log: (message: string) => void,
 ): void {
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES })
+  const sockets = {
+    '/ui': new WebSocketServer({ noServer: true, maxPayload: MESSAGE_LIMITS.ui }),
+    '/remote': new WebSocketServer({ noServer: true, maxPayload: MESSAGE_LIMITS.remote }),
+  }
   server.on('upgrade', (request, socket, head) => {
     try {
       const path = pathOf(request.url)
@@ -67,7 +65,7 @@ export function serveMockHost(
         socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
         return
       }
-      sockets.handleUpgrade(request, socket, head, (ws) => {
+      sockets[path].handleUpgrade(request, socket, head, (ws) => {
         const connection: Connection = {
           send: (message) => ws.send(JSON.stringify(message)),
           close: () => ws.close(),
@@ -130,6 +128,14 @@ export function keepLastGood<T>(
   }
 }
 
+/** The app manifests under `appsDir`, read at each call; a read that fails keeps the last list. */
+export const manifestsFrom = (appsDir: string, log: (message: string) => void) =>
+  keepLastGood<readonly AppManifest[]>(
+    () => discoverApps(appsDir).map((app) => app.manifest),
+    [],
+    log,
+  )
+
 /**
  * Serves the mock host on the preview's dev server: the Capability API at /ui, the Control
  * protocol at /remote (the paths glass-host serves, decision 12) and the mock services at /api/.
@@ -140,11 +146,7 @@ export function mockHost(): Plugin {
     configureServer(server) {
       const log = (message: string) => server.config.logger.error(message)
       const host = createMockHost({
-        manifests: keepLastGood<readonly AppManifest[]>(
-          () => discoverApps(appsDir).map((app) => app.manifest),
-          [],
-          log,
-        ),
+        manifests: manifestsFrom(appsDir, log),
         pairingToken: DEV_PAIRING_TOKEN,
       })
       if (server.httpServer) serveMockHost(server.httpServer, host, log)

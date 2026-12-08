@@ -100,8 +100,13 @@ export class ControlClient {
    */
   onClose(listener: () => void): () => void {
     if (this.#closed) {
-      queueMicrotask(listener)
-      return () => {}
+      let subscribed = true
+      queueMicrotask(() => {
+        if (subscribed) listener()
+      })
+      return () => {
+        subscribed = false
+      }
     }
     this.#closeListeners.add(listener)
     return () => this.#closeListeners.delete(listener)

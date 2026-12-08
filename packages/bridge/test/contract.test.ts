@@ -13,6 +13,7 @@ import {
 } from '../src/capability-client.ts'
 import { ControlClient, ControlDeniedError } from '../src/control-client.ts'
 import type { CapabilityRequest } from '../src/generated/glass.ts'
+import { MESSAGE_LIMITS } from '../src/limits.ts'
 import { connectWebSocket, memoryPair, type Transport } from '../src/transport.ts'
 
 const schema = JSON.parse(
@@ -173,6 +174,22 @@ describe('glass.schema.json', () => {
 
   it('has no host-to-remote state message: the remote board shows only "Connected"', () => {
     expect(isControl({ kind: 'state', app: 'home', volume: 0.5 })).toBe(false)
+    // The host sends the remote only welcome and denied; every other message is the remote's.
+    const control = (schema as { $defs: Record<string, { oneOf?: Array<{ $ref: string }> }> }).$defs
+      .ControlMessage
+    expect(control?.oneOf?.map((variant) => variant.$ref)).toEqual([
+      '#/$defs/ControlHello',
+      '#/$defs/ControlInputMessage',
+      '#/$defs/Welcome',
+      '#/$defs/ControlDenied',
+    ])
+  })
+
+  it("states each path's message limit, the numbers the clients and hosts use", () => {
+    const description = (schema as { description: string }).description
+    const bytes = (n: number) => `${n.toLocaleString('en-US')} bytes`
+    expect(description).toContain(`${bytes(MESSAGE_LIMITS.ui)} on /ui`)
+    expect(description).toContain(`${bytes(MESSAGE_LIMITS.remote)} on /remote`)
   })
 })
 
@@ -345,12 +362,57 @@ describe('CapabilityClient when the connection ends or the host misbehaves', () 
     host.onClose(() => {
       closed = true
     })
+    const late: unknown[] = []
+    ui.onMessage((message) => late.push(message))
     await expect(CapabilityClient.connect(ui, 'clock', 10)).rejects.toThrow('did not answer hello')
     await tick()
     expect(closed).toBe(true)
     // A welcome that arrives after the timeout reaches nobody: the socket is gone.
     host.send({ kind: 'welcome', version: 1 })
     await tick()
+    expect(late).toEqual([])
+  })
+
+  it('rejects an answer with no ok of true or false as internal, and says so', async () => {
+    const [ui, host] = memoryPair()
+    host.onMessage((raw) => {
+      const message = raw as { kind: string; id?: string; capability?: string; op?: string }
+      if (message.kind === 'hello') host.send({ kind: 'welcome', version: 1 })
+      if (message.kind !== 'request') return
+      const { id, capability, op } = message
+      host.send({ kind: 'response', id, capability, op, result: { level: 0.5 } })
+    })
+    const client = await CapabilityClient.connect(ui, 'clock')
+    await expect(client.speaker.getVolume()).rejects.toMatchObject({
+      code: 'internal',
+      message: 'the host answered speaker.getVolume with no ok of true or false',
+    })
+  })
+
+  it('delivers an event only when its data is an object, as every event in the contract has', async () => {
+    const [ui, host] = memoryPair()
+    welcoming(host)
+    const client = await CapabilityClient.connect(ui, 'home')
+    const inputs: unknown[] = []
+    client.onControl((input) => inputs.push(input))
+    host.send({ kind: 'event', topic: 'control' })
+    host.send({ kind: 'event', topic: 'control', data: null })
+    host.send({ kind: 'event', topic: 'control', data: 'select' })
+    host.send({ kind: 'event', topic: 'control', data: { action: 'select' } })
+    await tick()
+    expect(inputs).toEqual([{ action: 'select' }])
+  })
+
+  it('cancels a close listener unsubscribed before it is called, once the connection has ended', async () => {
+    const [ui, host] = memoryPair()
+    welcoming(host)
+    const client = await CapabilityClient.connect(ui, 'clock')
+    host.close()
+    await tick()
+    let calls = 0
+    client.onClose(() => calls++)()
+    await tick()
+    expect(calls).toBe(0)
   })
 
   it('closes the socket when the host refuses the hello', async () => {
@@ -424,6 +486,18 @@ describe('ControlClient when the session ends', () => {
     await tick()
     expect(closes).toBe(0)
     expect(received.at(-1)).toEqual({ kind: 'input', input: { action: 'select' } })
+  })
+
+  it('cancels a close listener unsubscribed before it is called, once the connection has ended', async () => {
+    const [remote, host] = memoryPair()
+    welcoming(host)
+    const client = await ControlClient.connect(remote, 'token')
+    host.close()
+    await tick()
+    let calls = 0
+    client.onClose(() => calls++)()
+    await tick()
+    expect(calls).toBe(0)
   })
 
   it('rejects connect when the mirror never answers, and closes the socket', async () => {
@@ -502,5 +576,25 @@ describe('app manifests and the contract', () => {
   it('take app ids by the same rule', () => {
     expect(manifestSchema.properties.id.pattern).toBe(defs.AppId?.pattern)
     expect(manifestSchema.properties.id.maxLength).toBe(defs.AppId?.maxLength)
+  })
+})
+
+describe('memoryPair', () => {
+  it('stops delivering to the end that closes, and still delivers what was sent to the other end', async () => {
+    const [a, b] = memoryPair()
+    const toA: unknown[] = []
+    const toB: unknown[] = []
+    a.onMessage((message) => toA.push(message))
+    b.onMessage((message) => toB.push(message))
+    let ends = 0
+    a.onClose(() => ends++)
+    b.onClose(() => ends++)
+    b.send('sent to a before a closed')
+    a.send('sent to b before a closed')
+    a.close()
+    await tick()
+    expect(toA).toEqual([])
+    expect(toB).toEqual(['sent to b before a closed'])
+    expect(ends).toBe(2)
   })
 })

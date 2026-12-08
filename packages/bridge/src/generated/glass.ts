@@ -88,7 +88,7 @@ export type CapabilityEvent = ControlEvent | CameraEvent | MicEvent | DisplayEve
  */
 export type Input = KeyInput | OpenAppInput
 /**
- * Every message on the UI <-> host socket. The host ignores a message that matches none of these, except a hello, which it answers with CapabilityDenied, and a request with a usable id, which it answers with the failure invalid.
+ * Every message on the UI <-> host socket. The host ignores a message that matches none of these, except a first hello, which it answers with CapabilityDenied; a second hello, which closes the socket; and a request with a usable id, which it answers with the failure invalid.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CapabilityMessage".
@@ -101,7 +101,7 @@ export type CapabilityMessage =
   | CapabilityResponse
   | CapabilityEvent
 /**
- * Every message on the remote <-> host socket (the plan's Control protocol, a typed WebSocket message set, p. 6). The host ignores a message that matches none of these, except a hello, which it answers with ControlDenied.
+ * Every message on the remote <-> host socket (the plan's Control protocol, a typed WebSocket message set, p. 6). The host ignores a message that matches none of these, except a first hello, which it answers with ControlDenied, and a second hello, which closes the socket.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "ControlMessage".
@@ -109,7 +109,7 @@ export type CapabilityMessage =
 export type ControlMessage = ControlHello | ControlInputMessage | Welcome | ControlDenied
 
 /**
- * The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. Framing: every message is one JSON object in one UTF-8 text frame; the host closes a socket that sends a binary frame with code 1003, and the clients close a socket that sends them one. The host gives the page the /ui address in its ?bridge= query parameter: ws://127.0.0.1:<port>/ui on the glass (Phase 0 choice). This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.
+ * The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. Framing: every message is one JSON object in one UTF-8 text frame; the host closes a socket that sends a binary frame with code 1003, and the clients close a socket that sends them one. A message is at most 1,048,576 bytes on /ui and 4,096 bytes on /remote; the host closes a socket that sends a larger one with code 1009. The host gives the page the /ui address in its ?bridge= query parameter: ws://127.0.0.1:<port>/ui on the glass (Phase 0 choice). This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.
  */
 export interface GlassContracts {
   [k: string]: unknown
@@ -170,7 +170,7 @@ export interface Volume {
  */
 export interface Empty {}
 /**
- * The first message on a socket. It names the one app that socket speaks for. The host answers welcome, or CapabilityDenied when it cannot accept the hello, and closes a socket that says hello again.
+ * The first message on a socket. It names the one app that socket speaks for; the page says which app it is, and with one web bundle (decision 14) the host cannot check that claim. The host answers welcome, or CapabilityDenied when it cannot accept the hello, and closes a socket that says hello again, whatever that hello holds.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CapabilityHello".
@@ -541,7 +541,7 @@ export interface SpeakerEvent {
   data: Volume
 }
 /**
- * First message from a remote. Pairing by scanning a QR code on the mirror is the plan's (p. 18); that the QR carries this token is this build's design (Phase 0 choice), and its format is set in Phase 3.
+ * First message from a remote. Pairing by scanning a QR code on the mirror is the plan's (p. 18); that the QR carries this token is this build's design (Phase 0 choice), and its format is set in Phase 3. The host answers welcome or ControlDenied, and closes a socket that says hello again, whatever that hello holds.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "ControlHello".
@@ -561,7 +561,7 @@ export interface ControlInputMessage {
   input: Input
 }
 /**
- * The host's refusal. To a hello, after which the host closes the socket: version, the hello is for this protocol but names another version number; bad-token, a version-1 hello's pairing token is missing, malformed or wrong; invalid, any other hello that does not match ControlHello, for example another protocol or no version. To input: not-paired, the socket has had no welcome. Nothing else is refused: after welcome the host sends the remote nothing.
+ * The host's refusal. To a first hello, after which the host closes the socket: version, the hello is for this protocol but names another version number; bad-token, the hello's only fault is its pairing token, which is missing, malformed or wrong; invalid, any other hello that does not match ControlHello, for example another protocol, no version, or a token with another fault beside it. To input: not-paired, the socket has had no welcome. After welcome the host sends the remote nothing: a second hello closes the socket.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "ControlDenied".

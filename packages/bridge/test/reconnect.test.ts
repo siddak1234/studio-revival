@@ -112,7 +112,7 @@ describe('keepConnected', () => {
     expect(reports[1]?.[0]).toBeInstanceOf(CapabilityDeniedError)
   })
 
-  it('stop cancels a pending retry and closes the current client', async () => {
+  it('stop closes the current client and starts nothing after it', async () => {
     const mirror = host()
     let attempts = 0
     const seen: { client: CapabilityClient | null } = { client: null }
@@ -138,5 +138,93 @@ describe('keepConnected', () => {
     expect(closed).toBe(true)
     await vi.advanceTimersByTimeAsync(100)
     expect(attempts).toBe(1)
+  })
+
+  it('stop cancels a retry that is waiting', async () => {
+    let attempts = 0
+    const stop = keepConnected({
+      connect: () => {
+        attempts++
+        return Promise.reject(new Error('could not connect'))
+      },
+      connected: () => {},
+      disconnected: () => {},
+      retryMs: 10,
+    })
+    await settle()
+    expect(attempts).toBe(1)
+    // The first attempt failed, so a retry waits on its timer; stop must cancel it.
+    stop()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(attempts).toBe(1)
+  })
+
+  it('closes a client whose connect resolves after stop, and reports nothing', async () => {
+    const [ui, end] = memoryPair()
+    end.onMessage(() => end.send({ kind: 'welcome', version: 1 }))
+    let hostSawClose = false
+    end.onClose(() => {
+      hostSawClose = true
+    })
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const events: string[] = []
+    const stop = keepConnected({
+      connect: async () => {
+        await gate
+        return CapabilityClient.connect(ui, 'home')
+      },
+      connected: () => events.push('up'),
+      disconnected: () => events.push('down'),
+      retryMs: 10,
+    })
+    stop()
+    release()
+    await settle()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(events).toEqual([])
+    expect(hostSawClose).toBe(true)
+  })
+
+  it('reports nothing and retries nothing when a connection ends after stop', async () => {
+    const mirror = host()
+    const events: string[] = []
+    let attempts = 0
+    const stop = keepConnected({
+      connect: () => {
+        attempts++
+        return CapabilityClient.connect(mirror.open(), 'home')
+      },
+      connected: () => events.push('up'),
+      disconnected: () => events.push('down'),
+      retryMs: 10,
+    })
+    await settle()
+    stop()
+    mirror.close()
+    await settle()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(events).toEqual(['up'])
+    expect(attempts).toBe(1)
+  })
+
+  it('waits one second between attempts unless told otherwise', async () => {
+    let attempts = 0
+    const stop = keepConnected({
+      connect: () => {
+        attempts++
+        return Promise.reject(new Error('could not connect'))
+      },
+      connected: () => {},
+      disconnected: () => {},
+    })
+    await settle()
+    await vi.advanceTimersByTimeAsync(999)
+    expect(attempts).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(attempts).toBe(2)
+    stop()
   })
 })

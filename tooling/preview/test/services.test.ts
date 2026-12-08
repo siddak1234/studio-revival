@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import Ajv2020 from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
@@ -155,4 +155,28 @@ describe('mock services match their specs', () => {
     expect(await response.json()).toMatchObject({ status: 404 })
     expect(response.headers.get('access-control-allow-origin')).toBeNull()
   })
+})
+
+describe('mock services, edge cases', () => {
+  it.each([
+    ['latitude=39.7456&longitude=200', 'longitude out of range'],
+    ['latitude=91&longitude=-97.0892', 'latitude out of range'],
+    ['latitude=north&longitude=-97.0892', 'latitude not a number'],
+    ['latitude=39.7456&longitude=', 'longitude empty'],
+  ])('weather-proxy: 400 for %s (%s)', async (query) => {
+    const response = await fetch(`${base}/weather-proxy/forecast?${query}`)
+    expect(response.status).toBe(400)
+    expect(response.headers.get('content-type')).toBe('application/problem+json')
+  })
+
+  it.each(['//', 'http://[::1/x'])(
+    'passes the request target %s, which is not under /api/, to the next handler',
+    (target) => {
+      let passed = false
+      servicesMiddleware()({ url: target } as IncomingMessage, {} as ServerResponse, () => {
+        passed = true
+      })
+      expect(passed).toBe(true)
+    },
+  )
 })

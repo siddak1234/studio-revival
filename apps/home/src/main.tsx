@@ -1,13 +1,9 @@
 import '@studio/ui/fonts.css'
 import { apps } from 'virtual:app-registry'
-import {
-  CapabilityClient,
-  CapabilityDeniedError,
-  connectWebSocket,
-  keepConnected,
-} from '@studio/bridge'
+import type { CapabilityClient } from '@studio/bridge'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { connectShell } from './connect.ts'
 import Shell from './Shell.tsx'
 
 /**
@@ -31,15 +27,4 @@ function render(client: CapabilityClient | null) {
 }
 
 render(null)
-if (bridge) {
-  // Joins the host as the shell, and again whenever the connection ends; a refused hello stops it.
-  keepConnected({
-    connect: async () => CapabilityClient.connect(await connectWebSocket(bridge), 'home'),
-    connected: render,
-    disconnected: (error, report) => {
-      render(null)
-      if (error !== null && report) console.error('No Capability API host:', error)
-    },
-    isFinal: (error) => error instanceof CapabilityDeniedError,
-  })
-}
+if (bridge) connectShell({ address: bridge, render })

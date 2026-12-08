@@ -1,7 +1,7 @@
 import { apps } from 'virtual:app-registry'
 import { describe, expect, it } from 'vitest'
 
-// No app list here: decision 14 lets a new app touch only its own folder. packages/config's tests
+// No app list here: decision 14 lets a new app touch no other app. packages/config's tests
 // check the generated module against the manifests on disk; these check the home view's wiring.
 describe('the generated app registry, as the home view imports it', () => {
   it('lists the apps under apps/ by id, once each, in order, without the shell', () => {

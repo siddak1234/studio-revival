@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, createServer as createTcpServer, type Socket } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type WebSocket, WebSocketServer } from 'ws'
 import { CapabilityClient } from '../src/capability-client.ts'
@@ -76,5 +76,19 @@ describe('connectWebSocket against a real socket', () => {
     peers[0]?.close()
     await ended
     expect(() => transport.send({ kind: 'hello' })).not.toThrow()
+  })
+})
+
+describe('connectWebSocket when the host never answers the handshake', () => {
+  it('rejects as timed out after timeoutMs', async () => {
+    const held: Socket[] = []
+    const silent = createTcpServer((socket) => held.push(socket))
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve))
+    const port = (silent.address() as AddressInfo).port
+    await expect(connectWebSocket(`ws://127.0.0.1:${port}/ui`, 50)).rejects.toThrow(
+      `timed out connecting to ws://127.0.0.1:${port}/ui`,
+    )
+    for (const socket of held) socket.destroy()
+    await new Promise<void>((resolve) => silent.close(() => resolve()))
   })
 })

@@ -145,9 +145,9 @@ export class CapabilityClient {
 
   /**
    * Sends one request; resolves with its result or rejects with a CapabilityError. The client
-   * checks each answer's envelope: an answer that echoes another capability or op than the
-   * request's, a success without a result object, or a failure without a known error code is
-   * rejected as `internal`. The result's own fields are not checked here; the hosts' conformance
+   * checks each answer's envelope: an answer with no `ok` of true or false, one that echoes
+   * another capability or op than the request's, a success without a result object, or a failure
+   * without a known error code is rejected as `internal`. The result's own fields are not checked here; the hosts' conformance
    * tests check them against glass.schema.json. A call the connection's end cuts off, or made
    * after it, is rejected as `unavailable`.
    */
@@ -230,8 +230,13 @@ export class CapabilityClient {
    */
   onClose(listener: () => void): () => void {
     if (this.#closed) {
-      queueMicrotask(listener)
-      return () => {}
+      let subscribed = true
+      queueMicrotask(() => {
+        if (subscribed) listener()
+      })
+      return () => {
+        subscribed = false
+      }
     }
     this.#closeListeners.add(listener)
     return () => this.#closeListeners.delete(listener)
@@ -266,11 +271,14 @@ export class CapabilityClient {
             ? new CapabilityError(code, String(message.error?.message ?? ''))
             : new CapabilityError('internal', 'the host sent a malformed failure'),
         )
-      } else if (
-        message.ok === true &&
-        message.capability === pending.capability &&
-        message.op === pending.op
-      ) {
+      } else if (message.ok !== true) {
+        pending.reject(
+          new CapabilityError(
+            'internal',
+            `the host answered ${pending.capability}.${pending.op} with no ok of true or false`,
+          ),
+        )
+      } else if (message.capability === pending.capability && message.op === pending.op) {
         // Every result in the contract is an object; anything else would reach the caller
         // typed as one.
         const { result } = message
@@ -294,9 +302,12 @@ export class CapabilityClient {
       }
       return
     }
-    if (message.kind === 'event') {
+    // Every event's data in the contract is an object; anything else would reach a typed
+    // listener as one.
+    const { data } = message
+    if (message.kind === 'event' && typeof data === 'object' && data !== null) {
       const listeners = this.#listeners.get(message.topic as CapabilityTopic)
-      for (const listener of [...(listeners ?? [])]) listener(message.data)
+      for (const listener of [...(listeners ?? [])]) listener(data)
     }
   }
 }

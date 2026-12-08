@@ -37,8 +37,9 @@ export function discoverApps(appsDir: string): DiscoveredApp[] {
 
 /**
  * Generates `virtual:app-registry` from the app manifests, so the home view mounts apps without
- * importing them by hand and a new app touches only its own folder (decision 14). Every app is
- * still part of the one web bundle; each loads as its own chunk.
+ * importing them by hand and a new app touches no other app (decision 14); pnpm records the new
+ * folder in the root lockfile. Every app is still part of the one web bundle; each loads as its
+ * own chunk.
  */
 export function appRegistry(options: { appsDir: string }): Plugin {
   return {

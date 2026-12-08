@@ -74,7 +74,12 @@ async function render(req: IncomingMessage, res: ServerResponse) {
  */
 export function servicesMiddleware() {
   return (req: IncomingMessage, res: ServerResponse, next: Next) => {
-    const url = new URL(req.url ?? '/', 'http://mock')
+    let url: URL
+    try {
+      url = new URL(`http://mock${req.url ?? '/'}`)
+    } catch {
+      return next()
+    }
     if (!url.pathname.startsWith('/api/')) return next()
     const route = `${req.method} ${url.pathname}`
     if (route === 'GET /api/catalog/categories') {

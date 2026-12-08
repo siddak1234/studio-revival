@@ -7,10 +7,11 @@
   "exports": {
     ".": "./src/index.ts",
     "./tokens": "./src/tokens.ts",
-    "./fonts.css": "./src/fonts.css"
+    "./fonts.css": "./src/fonts.css",
+    "./font-licenses": "./build/font-licenses.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p .",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run"
   },
   "peerDependencies": {
@@ -21,6 +22,7 @@
   },
   "devDependencies": {
     "@studio/config": "workspace:*",
+    "@types/node": "24.19.4",
     "@types/react": "19.3.3",
     "react": "19.3.1",
     "typescript": "7.0.2",

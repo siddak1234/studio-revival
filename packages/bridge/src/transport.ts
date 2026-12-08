@@ -21,8 +21,9 @@ export function connectWebSocket(url: string, timeoutMs = 5000): Promise<Transpo
     const messageListeners = new Set<(message: unknown) => void>()
     const closeListeners = new Set<() => void>()
     const timer = setTimeout(() => {
-      socket.close()
+      // Reject first: closing may report the close at once, which would reject as "could not connect".
       reject(new Error(`timed out connecting to ${url}`))
+      socket.close()
     }, timeoutMs)
     socket.addEventListener('message', (event) => {
       // The contract carries JSON in text frames only (glass.schema.json).
@@ -81,7 +82,8 @@ interface End {
 
 /**
  * Two transports wired to each other, for tests. Delivery is asynchronous and in order, like a
- * socket: closing either end ends both, after the messages already sent.
+ * socket: the end that closes receives nothing more, and the other end receives what was already
+ * sent to it before both ends report the close.
  */
 export function memoryPair(): [Transport, Transport] {
   let open = true
@@ -108,6 +110,7 @@ export function memoryPair(): [Transport, Transport] {
     close: () => {
       if (!open) return
       open = false
+      self.messages.clear()
       queueMicrotask(() => {
         for (const end of ends) {
           end.messages.clear()

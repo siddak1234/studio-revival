@@ -1,14 +1,9 @@
-import {
-  ControlClient,
-  ControlDeniedError,
-  connectWebSocket,
-  type Input,
-  keepConnected,
-} from '@studio/bridge'
+import type { ControlClient, Input } from '@studio/bridge'
 import { devPorts } from '@studio/config/dev-ports'
 import { screen } from '@studio/ui/tokens'
 import { DEV_PAIRING_TOKEN } from '../shared.ts'
 import { inputForKey, remoteButtons } from './remote-keys.ts'
+import { linkRemote } from './remote-link.ts'
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const stage = element<HTMLDivElement>('stage')
@@ -30,31 +25,17 @@ function fit() {
 }
 new ResizeObserver(fit).observe(stage)
 
-function showStatus(text: string, connected: boolean) {
-  status.textContent = text
-  status.dataset.connected = String(connected)
-}
-
 let remote: ControlClient | null = null
-
-// Pairs with the mock host, and again whenever the connection ends; a refused hello stops it.
-keepConnected({
-  connect: async () =>
-    ControlClient.connect(
-      await connectWebSocket(`ws://${location.host}/remote`),
-      DEV_PAIRING_TOKEN,
-    ),
-  connected: (client) => {
+linkRemote({
+  url: `ws://${location.host}/remote`,
+  pairingToken: DEV_PAIRING_TOKEN,
+  show: ({ text, connected }) => {
+    status.textContent = text
+    status.dataset.connected = String(connected)
+  },
+  use: (client) => {
     remote = client
-    showStatus('Connected', true)
   },
-  disconnected: (error, report) => {
-    remote = null
-    if (error instanceof ControlDeniedError) showStatus(`Refused: ${error.reason}`, false)
-    else showStatus('Not connected', false)
-    if (error !== null && report) console.error('No mock host:', error)
-  },
-  isFinal: (error) => error instanceof ControlDeniedError,
 })
 
 const send = (input: Input) => remote?.send(input)

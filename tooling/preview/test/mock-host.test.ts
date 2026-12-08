@@ -98,6 +98,48 @@ describe('mock Capability API', () => {
     ])
   })
 
+  it('denies a request sent before hello', async () => {
+    const transport = attach(newHost(), 'ui')
+    const replies = inbox(transport)
+    transport.send({ kind: 'request', id: '1', app: 'clock', capability: 'display', op: 'info' })
+    await tick()
+    expect(replies).toEqual([
+      {
+        kind: 'response',
+        id: '1',
+        ok: false,
+        error: { code: 'denied', message: 'send hello first' },
+      },
+    ])
+  })
+
+  it('closes a socket whose second hello is malformed, without a refusal', async () => {
+    const transport = attach(newHost(), 'ui')
+    await CapabilityClient.connect(transport, 'clock')
+    const replies = inbox(transport)
+    let closed = false
+    transport.onClose(() => {
+      closed = true
+    })
+    transport.send({ kind: 'hello', protocol: 'capability', version: 2, app: 'clock' })
+    await tick()
+    expect(replies).toEqual([])
+    expect(closed).toBe(true)
+  })
+
+  it('stops sending events to a UI socket once it closes', async () => {
+    const host = newHost()
+    const sent: unknown[] = []
+    const session = host.connectUi({ send: (message) => sent.push(message), close: () => {} })
+    session.receive({ kind: 'hello', protocol: 'capability', version: 1, app: 'calendar' })
+    expect(sent).toEqual([{ kind: 'welcome', version: 1 }])
+    session.close()
+    const remote = await ControlClient.connect(attach(host, 'remote'), DEV_PAIRING_TOKEN)
+    remote.send({ action: 'select' })
+    await tick()
+    expect(sent).toEqual([{ kind: 'welcome', version: 1 }])
+  })
+
   it('closes a socket that says hello a second time, as another app', async () => {
     const host = newHost()
     const transport = attach(host, 'ui')
@@ -289,6 +331,9 @@ describe('mock Control protocol', () => {
     [{ ...hello, pairingToken: 123 }, 'bad-token'],
     [{ kind: 'hello', protocol: 'control', version: 1 }, 'bad-token'],
     [{ ...hello, extra: true }, 'invalid'],
+    [{ ...hello, pairingToken: 'wrong', extra: true }, 'invalid'],
+    [{ ...hello, pairingToken: '', extra: true }, 'invalid'],
+    [{ kind: 'hello', protocol: 'control', pairingToken: '' }, 'invalid'],
     [{ kind: 'hello', protocol: 'capability', version: 1, app: 'home' }, 'invalid'],
     [{ kind: 'hello', protocol: 'capability', version: 2, app: 'home' }, 'invalid'],
     [{ kind: 'hello', protocol: 'control', pairingToken: DEV_PAIRING_TOKEN }, 'invalid'],
@@ -305,6 +350,22 @@ describe('mock Control protocol', () => {
     await tick()
     expect(replies).toEqual([{ kind: 'denied', reason }])
     expect(closed).toBe(true)
+  })
+
+  it('closes a paired socket that says hello again, valid or not, and sends it nothing', async () => {
+    for (const again of [hello, { ...hello, pairingToken: 'wrong' }, { ...hello, version: 2 }]) {
+      const transport = attach(newHost(), 'remote')
+      await ControlClient.connect(transport, DEV_PAIRING_TOKEN)
+      const replies = inbox(transport)
+      let closed = false
+      transport.onClose(() => {
+        closed = true
+      })
+      transport.send(again)
+      await tick()
+      expect(replies, JSON.stringify(again)).toEqual([])
+      expect(closed, JSON.stringify(again)).toBe(true)
+    }
   })
 
   it('rejects ControlClient.connect with the reason the mirror gives', async () => {

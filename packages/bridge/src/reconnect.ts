@@ -1,6 +1,10 @@
 /** What keepConnected needs from a client: CapabilityClient and ControlClient both fit. */
 export interface Connected {
-  /** Subscribes to the end of the client's connection; returns an unsubscribe function. */
+  /**
+   * Subscribes to the end of the client's connection and calls the listener once when it ends,
+   * even if it ended before the call (keepConnected subscribes only after `connect` resolves).
+   * Returns an unsubscribe function.
+   */
   onClose(listener: () => void): () => void
   close(): void
 }
@@ -12,7 +16,8 @@ export interface KeepConnectedOptions<C extends Connected> {
   connected: (client: C) => void
   /**
    * Called when a connection ends (`error` is null) and when an attempt fails (`error` is why).
-   * `report` is true when it is worth logging: the first failure of an outage, or a final one.
+   * `report` is true when it is worth logging: at the end of a connection, at the first failed
+   * attempt of an outage, and at a final failure; false for the retries in between.
    */
   disconnected: (error: unknown, report: boolean) => void
   /** True for an error a retry would meet again, such as a refused hello: no retry follows. */

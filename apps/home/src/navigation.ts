@@ -32,7 +32,8 @@ export function iconAppIds(apps: ReadonlyArray<{ manifest: { id: string; label: 
  * the focus within the board's rows; up and down keep the column index, clamped to the row they
  * move to. A vertical move and its reverse therefore come back to the same icon, except from the
  * middle row's fifth icon, whose column the outer rows lack. Select opens the focused icon's app;
- * Back and Home close it. Other keys wait for the phases that define them.
+ * Back and Home close it. Open Closet, the remote board's one app button, opens Closet. Play or
+ * pause, Voice and volume wait for the phases that define them.
  */
 export function step(
   state: HomeState,
