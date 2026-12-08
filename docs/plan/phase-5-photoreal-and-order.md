@@ -5,11 +5,13 @@
 | | |
 |---|---|
 | Where | The Mac side first, then the glass (p. 20). |
-| Tracks | A (`apps/closet`), C (cloud render proxy, p. 8), D (`services/tryon`, order webhook, p. 8), by folder, from CLAUDE.md. |
+| Tracks | A (`apps/closet`), C (cloud render proxy, p. 8), D (`services/tryon`, order webhook, p. 8), by folder, from CLAUDE.md. *Status 2026-12-08:* `services/tryon` is removed; the try-on phase plans its own. |
 | Starts after | Mac side: Phase 0's gate. On the glass: Phase 4's gate (p. 20). |
 | Unblocks | Phase 6 (p. 20). |
 
 The roadmap figure words this phase "Opt-in cloud render of one captured frame; bring-to-me and order actions" (p. 20). The rules every board follows are in [Rules every section follows](README.md#rules-every-section-follows).
+
+**Owner decision, 2026-12-08:** the photoreal render (items 1 to 3) moves to the try-on phase, planned later ([README](README.md#sections)). With no store yet, Order and Bring It to Me send the item's link to the phone (decision 21).
 
 ## Mac side (no device)
 
