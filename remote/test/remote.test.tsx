@@ -98,10 +98,11 @@ function board(connected: boolean): Line[] {
       : // Not drawn on the board: the "Connected" label's style in the surface label's colour.
         line('    span', 'font-size:14px;color:rgba(255,255,255,.6);font-weight:600'),
     line(connected ? '      Connected' : '      Not connected'),
-    // The board's touch surface, plus touch-action:none and user-select:none.
+    // The board's touch surface, plus touch-action:none and user-select:none, the latter also
+    // prefixed for WebKit, which ignores the unprefixed property.
     line(
       '  div',
-      'margin-top:22px;flex:1;border-radius:36px;background:rgba(255,255,255,.1);display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none',
+      'margin-top:22px;flex:1;border-radius:36px;background:rgba(255,255,255,.1);display:flex;align-items:center;justify-content:center;touch-action:none;-webkit-user-select:none;user-select:none',
     ),
     line('    span', 'font-size:15px;font-weight:500;color:rgba(255,255,255,.6)'),
     line('      Swipe to move · tap to select'),

@@ -54,8 +54,9 @@ export const board = {
   /**
    * Two properties the board cannot draw, each so that every swipe reaches the remote. Without
    * touch-action: none, the browser takes a finger's swipe as a pan and cancels the press. Without
-   * user-select: none, a mouse swipe across the label selects it, and in Firefox the next swipe that
-   * starts on the selection drags the text instead (README.md, Choices).
+   * user-select: none, a mouse swipe across the label selects it, and a later swipe that starts on
+   * the selection can drag the text instead. WebKit (Safari, and other browsers on iPhone) ignores
+   * the unprefixed user-select, so it is also set as -webkit-user-select (README.md, Choices).
    */
   surface: {
     marginTop: 22,
@@ -66,6 +67,7 @@ export const board = {
     alignItems: 'center',
     justifyContent: 'center',
     touchAction: 'none',
+    WebkitUserSelect: 'none',
     userSelect: 'none',
   },
   surfaceLabel: { fontSize: 15, fontWeight: font.weights.medium, color: muted },

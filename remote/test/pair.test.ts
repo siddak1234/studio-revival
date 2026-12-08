@@ -1,41 +1,11 @@
-import { ControlDeniedError, memoryPair, type Transport } from '@studio/bridge'
+import { ControlDeniedError, memoryPair } from '@studio/bridge'
 import { describe, expect, it } from 'vitest'
 import type { Link } from '../src/link.ts'
 import { pair } from '../src/pair.ts'
-import { isControlMessage } from './contract.ts'
+import { mirror, watched } from './mirror.ts'
 
 const link: Link = { mirror: 'ws://mirror.test/remote', token: 'abc' }
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
-
-/**
- * A mirror's /remote endpoint over a memory pair: it checks every message against the schema and
- * answers hello with `answer`. Returns what it received.
- */
-function mirror(host: Transport, answer: unknown = { kind: 'welcome', version: 1 }) {
-  const received: unknown[] = []
-  host.onMessage((message) => {
-    received.push(message)
-    expect(isControlMessage(message), JSON.stringify(isControlMessage.errors)).toBe(true)
-    if ((message as { kind: string }).kind === 'hello') {
-      expect(isControlMessage(answer), JSON.stringify(isControlMessage.errors)).toBe(true)
-      host.send(answer)
-    }
-  })
-  return received
-}
-
-/** Wraps a transport to record whether it was closed. */
-function watched(transport: Transport) {
-  const state = { closed: false }
-  const wrapped: Transport = {
-    ...transport,
-    close: () => {
-      state.closed = true
-      transport.close()
-    },
-  }
-  return { transport: wrapped, state }
-}
 
 describe('pairing with the mirror', () => {
   it('opens the link address, says hello with its token and then sends input', async () => {
