@@ -178,7 +178,10 @@ describe('the dev remote link', () => {
     await settle()
     await vi.advanceTimersByTimeAsync(3000)
     expect(logged).toHaveBeenCalledTimes(2)
-    expect(logged.mock.calls.map((call) => call[0])).toEqual(['No mock host:', 'No mock host:'])
+    expect(logged.mock.calls.map((call) => call[0])).toEqual([
+      'No Control protocol host:',
+      'No Control protocol host:',
+    ])
     stop()
   })
 
