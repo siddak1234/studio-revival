@@ -14,9 +14,8 @@ const nowhere = () => undefined
  * mirror welcomes the remote, it draws "Connected", with each input sent to the mirror. With no
  * usable link, or when the socket fails or the mirror refuses or does not answer, it stays "Not
  * connected", logs why to the console and does not try again (README.md, Choices). If the
- * connection later drops, or the mirror refuses the remote after the welcome, it draws "Not
- * connected" again, with input going nowhere, and logs why. `open` opens the mirror's socket.
- * Resolves once the remote is connected, or has given up.
+ * connection later drops, it draws "Not connected" again, with input going nowhere, and logs it.
+ * `open` opens the mirror's socket. Resolves once the remote is connected, or has given up.
  */
 export async function start(
   search: string,
@@ -39,12 +38,9 @@ export async function start(
     return
   }
   let connected = true
-  client.onClose((reason) => {
+  client.onClose(() => {
     connected = false
-    console.error(
-      'Not connected to the mirror:',
-      reason === null ? 'the connection ended' : `the mirror refused the remote: ${reason}`,
-    )
+    console.error('Not connected to the mirror:', 'the connection ended')
     render(false, nowhere)
   })
   // A press drawn before the "Not connected" redraw lands goes nowhere too.
