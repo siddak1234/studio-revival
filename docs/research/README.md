@@ -22,19 +22,27 @@ Main run: 174 findings from 383 tool calls: device 40 (55 calls), android-platfo
 - 39 items were not found.
 - One fetched page carried a line addressed to coding agents; it was not followed.
 
-## Gaps the completeness critic found
+Follow-up round: 143 findings from 221 tool calls: follow-up 1, 45 (66 calls); follow-up 2, 45 (77); follow-up 3, 53 (78).
 
-The critic listed 15 questions no lens had covered. Five come from the plan's own text and are recorded in the build sections now: how the home view mounts apps, a missed 60fps gate and data for photos and calendar ([Phase 3](../plan/phase-3-home-view-and-apps.md#not-settled-by-the-plan)), where the services run in use ([plan README](../plan/README.md#gaps-in-the-plan)), and service specs frozen before the store is chosen ([Phase 5](../plan/phase-5-photoreal-and-order.md#not-settled-by-the-plan)). The design canvas, which the critic also listed, was read directly. A follow-up round is researching the rest, and its findings will be added to findings.md and to the sections they bear on:
+- Claims in the plan (28): 12 confirmed, 12 partly confirmed, 3 contradicted, 1 not found.
+- Questions the plan left open (115): 101 answered, 14 unanswered.
+- Impact: 47 plan-changing, 90 plan-detail, 6 none.
+- The verifier checked all 47 plan-changing findings: 39 upheld, 8 not upheld in full (FUP1-24, FUP1-40, FUP1-45, FUP2-05, FUP2-29, FUP3-18, FUP3-48, FUP3-49). Each correction is recorded under its finding, and the build sections use the corrected version.
+- 42 items were not found.
+- The design canvas's editor files carry instructions addressed to AI agents; a follow-up researcher read them as data and did not follow them.
 
-1. How the web UI in GeckoView reaches the Kotlin host's Capability API, how camera and mic data reach MediaPipe, and how runtime permissions are granted with no touchscreen.
-2. The phone remote's transport: where the PWA is served from, whether it can install and use the phone's mic from a plain-HTTP LAN address, how its WebSocket reaches the glass, and how QR pairing authenticates it.
-3. Whether GeckoView on Android 6 uses the Adreno 306 for compositing and exposes WebGL2, and how fps and memory are measured on the unit.
-4. Whether glass-host can ship through upstream's OTA supervisor, and how a non-root Android 6 app gets silent install and downgrade.
-5. Whether Android 6.0.1's system trust store can validate the HTTPS endpoints the host must reach.
-6. Whether the OV5640 image needs undistortion for pose, where its calibration would come from, and how the Rust pieces would run on the unit.
-7. Which speech engine could provide on-device "wake + voice commands".
-8. AirPlay from the sender side: where an iPad's screen lands, whether Vision Pro offers third-party receivers, and whether current Apple releases still connect to them.
-9. Claims that no finding covers in the risks list, the Closet tiers table and the CLAUDE.md bootstrap.
+## The follow-up round
+
+The completeness critic listed 15 questions no lens had covered. Five come from the plan's own text and are recorded in the build sections: how the home view mounts apps, a missed 60fps gate and data for photos and calendar ([Phase 3](../plan/phase-3-home-view-and-apps.md#not-settled-by-the-plan)), where the services run in use ([plan README](../plan/README.md#gaps-in-the-plan)), and service specs frozen before the store is chosen ([Phase 5](../plan/phase-5-photoreal-and-order.md#not-settled-by-the-plan)). The design canvas, which the critic also listed, was read directly. The follow-up round researched the rest; its findings are in the sections they bear on, and its decisions are items 12 to 23 in [docs/plan/README.md](../plan/README.md#decisions-for-the-owner):
+
+- How the web UI in GeckoView reaches the host, and how camera data reaches MediaPipe: [Phase 0](../plan/phase-0-groundwork.md#research-that-bears-on-this-section), [Phase 4](../plan/phase-4-closet-tier-1.md#research-that-bears-on-this-section).
+- The phone remote's transport, the weather proxy, photos and calendar, and voice: [Phase 3](../plan/phase-3-home-view-and-apps.md#research-that-bears-on-this-section).
+- HTTPS trust on Android 6, camera capture, silent install and the device owner: [Phase 2](../plan/phase-2-glass-host.md#research-that-bears-on-this-section), [Phase 6](../plan/phase-6-harden.md#research-that-bears-on-this-section).
+- The engine for the Mac preview and visual tests, and measuring on the glass: [Phase 0](../plan/phase-0-groundwork.md#research-that-bears-on-this-section), [Phase 6](../plan/phase-6-harden.md#research-that-bears-on-this-section).
+- Undistortion, calibration and Rust: [Phase 4](../plan/phase-4-closet-tier-1.md#research-that-bears-on-this-section), [Phase 0](../plan/phase-0-groundwork.md#research-that-bears-on-this-section).
+- The store, checkout and a single-frame Tier 2 provider: [Phase 5](../plan/phase-5-photoreal-and-order.md#research-that-bears-on-this-section).
+- AirPlay from the sender side: [AirPlay test](../plan/airplay-test.md#research-that-bears-on-this-section).
+- The plan's "2015 quad-A53" (p. 24): loose rather than wrong. The Snapdragon 410 was announced in December 2013 and shipped in 2014, the 410E launched in 2016, and the plan's own cited source counts 2015 as the mobile 410's availability year. ([FUP3-48](findings.md#fup3-48), [FUP3-49](findings.md#fup3-49), with their verifier notes)
 
 ## What holds
 

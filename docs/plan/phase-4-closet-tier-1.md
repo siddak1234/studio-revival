@@ -54,6 +54,14 @@ Details, URLs and quotes: [docs/research/findings.md](../research/findings.md).
 - **Camera.** On lulu-mirror-software-only's research image, software recording ran at about 23 fps and image quality and startup still await acceptance. On stock, the only shown capture by an ordinary app is 160x120 through the legacy camera API. ([DEV-21](../research/findings.md#dev-21), [DEV-38](../research/findings.md#dev-38))
 - **Memory:** 1 GB of RAM and a 128 MB per-app heap, as reported upstream. ([DEV-25](../research/findings.md#dev-25))
 
+**From the follow-up round**
+
+- **Undistortion is unproven, and no calibration exists.** No source says the Mirror's image must be undistorted for pose, segmentation or the overlay, and upstream supplies no lens calibration. Undistortion would need calibration captured through the unit's own camera (for example with OpenCV's `cv::fisheye::calibrate`), a step no phase includes, and a laptop webcam's lens differs. ([FUP3-39](../research/findings.md#fup3-39), [FUP3-41](../research/findings.md#fup3-41), [FUP3-42](../research/findings.md#fup3-42))
+- **Camera frames stay in the engine.** GeckoView's bridge to the host carries JSON with no streaming channel, so the finding places capture inside the engine, feeding `@mediapipe/tasks-vision` directly, with the Capability API carrying permission and state. ([FUP1-03](../research/findings.md#fup1-03))
+- **Numbers for the gate.** As written, "acceptably" and the memory ceiling cannot pass or fail; MediaPipe publishes reference figures only for Pixel 3 and Pixel 6. ([FUP3-24](../research/findings.md#fup3-24))
+- **Rust.** See [Phase 0](phase-0-groundwork.md#research-that-bears-on-this-section) on Rust before any profile. ([FUP3-46](../research/findings.md#fup3-46), [FUP3-47](../research/findings.md#fup3-47))
+- **Catalog's host.** If NWS is called directly, catalog is the first service that needs an always-on host, unless it ships as static data. ([FUP1-29](../research/findings.md#fup1-29))
+
 ## Not settled by the plan
 
 - **What "acceptably" means.** The gate has no number; the plan's budget says only "measured fps for Tier 1 try-on" (p. 22). The tier table says Tier 1 "aims for real-time" (p. 14); that is not a number either.

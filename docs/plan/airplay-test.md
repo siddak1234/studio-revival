@@ -85,6 +85,12 @@ Details, URLs and quotes: [docs/research/findings.md](../research/findings.md).
 - The fit-to-panel numbers hold within rounding: the iPhone strip is 883.11 px wide, so whole-pixel margins are 98 and 99 px; a 16:9 band is 607.5 px tall. ([APL-GA](../research/findings.md#apl-ga))
 - Not found: the Vision Pro feed's aspect ratio and whether it includes the room; any receiver test on Android 6 hardware or a portrait panel; the frame size an iPhone actually sends to a receiver that advertises a portrait size. ([findings, apple: not found](../research/findings.md#not-found-apple))
 
+**From the follow-up round**
+
+- **Senders.** Apple lists Vision Pro's mirroring targets as an iPhone, iPad, Mac, Apple TV 4K or "an AirPlay-compatible smart TV". A November 2026 report shows a Vision Pro mirroring to UxPlay on Linux; whether the UxPlay-based Android forks do the same is untested. UxPlay's maintainer reports an iPadOS 27 beta working, after a fix for how iOS 26/27 end mirroring. ([FUP2-36](../research/findings.md#fup2-36), [FUP2-37](../research/findings.md#fup2-37), [FUP2-38](../research/findings.md#fup2-38))
+- **Codec.** An iOS 27 iPhone sent HEVC until UxPlay advertised it; the Android receiver's maintainer says Apple senders tend to switch to HEVC only above 1080p, which fits the plan's 1080p cap. ([FUP2-39](../research/findings.md#fup2-39), [FUP2-40](../research/findings.md#fup2-40))
+- **Where an iPad lands.** Current iPad screens are much less elongated than the iPhone 17's, so the plan's 883 x 1920 strip does not carry over to an iPad, and no iPad figure can be given until a model is named. The sender sizes its stream to the screen the receiver advertises. ([FUP2-44](../research/findings.md#fup2-44), [FUP2-45](../research/findings.md#fup2-45))
+
 ## Not settled by the plan
 
 - **The Apple device for the test.** Open: "iPhone, iPad or Vision Pro; each lands differently on the panel", "Your pick, before the test" (p. 2).

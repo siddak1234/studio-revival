@@ -41,6 +41,12 @@ Details, URLs and quotes: [docs/research/findings.md](../research/findings.md).
 - Decart prices Lucy VTON at $0.02 per second in realtime and its image-edit model at $0.01 to $0.02 per image, and its terms allow price changes at any time. The tryon-examples repo is a set of Next.js examples on `@decartai/sdk` that open the camera and a WebRTC connection in the browser. ([VIS-21](../research/findings.md#vis-21), [VIS-22](../research/findings.md#vis-22))
 - VITON-HD's code, models and dataset are non-commercial only (CC BY-NC 4.0), so an order flow cannot run on its weights. ([VIS-20](../research/findings.md#vis-20))
 
+**From the follow-up round**
+
+- **A single-frame Tier 2 provider.** Decart lists its try-on models only as realtime and video; its one image model is a general editor ([FUP3-34](../research/findings.md#fup3-34), [FUP3-53](../research/findings.md#fup3-53)). FASHN's Try-On v1.6 API takes one person image and one garment image and returns try-on images, at about 5 to 17 s per image by its own table ([FUP3-35](../research/findings.md#fup3-35)).
+- **Checkout on a mirror with no touchscreen.** A Shopify Storefront cart exposes a `checkoutUrl`, but Shopify sends buyers to its web checkout for payment and address, which implies a handoff to the phone (the remote or a QR code); the finding says the gate should name that step. ([FUP3-29](../research/findings.md#fup3-29))
+- **The store before the spec freeze, and "Bring It to Me".** Store APIs differ in shape (Shopify's Storefront cart and webhooks, WooCommerce's Store API), so either the store is picked before Phase 0 freezes the specs, or the specs are made store-neutral with an adapter per store. "Bring It to Me" needs a definition before the order spec freezes. ([FUP3-28](../research/findings.md#fup3-28), [FUP3-33](../research/findings.md#fup3-33))
+
 ## Not settled by the plan
 
 - **The store behind Closet.** Open: "Your pick, before Phase 5" (p. 2). The plan says the board carries "[YOUR STORE] and [PRICE] placeholders" (p. 2); the live Closet board shows [PRICE] only (board read 2026-12-07).

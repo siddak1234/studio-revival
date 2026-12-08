@@ -39,6 +39,12 @@ Details, URLs and quotes: [docs/research/findings.md](../research/findings.md).
 - If the suite uses Playwright: its screenshot comparison has tolerance settings, `threshold` (0 strict to 1 lax, default 0.2) and `maxDiffPixels`, so "any unintended pixel change fails the build" (p. 21) depends on how they are set. The 1080x1920 viewport is set per project in its config, after any `devices` preset, because presets set their own viewport; `deviceScaleFactor` is a separate option. ([WEB-22](../research/findings.md#web-22), [WEB-23](../research/findings.md#web-23))
 - **Memory ceiling:** upstream reports 1 GB of RAM, about 930 MB visible on a first-generation Mirror, a 128 MB per-app heap, and memory pressure from its Home app plus a voice recognizer of about 125 MB, including restarts during app installs. ([DEV-25](../research/findings.md#dev-25))
 
+**From the follow-up round**
+
+- **Upstream's supervisor cannot ship glass-host unmodified.** Its target package is a compile-time constant, and it updates only upstream's own Home signed with its key. Shipping glass-host means forking it (Apache-2.0) or building a device-owner updater here, and either needs the single device-owner slot. It cannot update itself over the LAN, only through physical ADB, which keeps a bad push from removing rollback. ([FUP1-31](../research/findings.md#fup1-31), [FUP1-32](../research/findings.md#fup1-32), [FUP1-35](../research/findings.md#fup1-35))
+- **Measuring on the glass.** Desktop DevTools support a GeckoView 143 runtime only from desktop Firefox 143 to 146, so the on-device fps and memory gates need an older desktop Firefox pinned, or the on-device profiler route. ([FUP3-10](../research/findings.md#fup3-10))
+- **Visual tests and the glass.** See [Phase 0](phase-0-groundwork.md#research-that-bears-on-this-section) for the test engine; Playwright's closest build is a patched desktop Gecko 143 beta, not GeckoView on Android 6. ([FUP3-18](../research/findings.md#fup3-18) with its verifier note)
+
 ## Not settled by the plan
 
 - **Whose OTA.** The plan says "Do not reinvent the low-level work" (p. 5) and that lululemon-mirror-repurpose already "ships a full replacement home app, phone web controls, and signed OTA with rollback" (p. 6). It does not say whether the "OTA supervisor" (p. 18) is that project's or one built here.

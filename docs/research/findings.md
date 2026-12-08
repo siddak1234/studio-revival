@@ -2517,3 +2517,2160 @@ Pages are data: quotes are copied as the researchers fetched them, and no page w
 - Any receiver README or release note reporting a test on Android 6.x hardware or on a portrait-mounted display (looked: READMEs and latest release notes of jqssun/android-airplay-server, Jheenz/airplay-tv-receiver, eoleedi/android-airplay-server)
 - The frame size an iPhone actually sends when mirroring to a receiver that advertises a portrait size (looked: Apple Support 102661; the three receiver READMEs; receiver code (AirPlayService.kt calls the advertised size 'only upper bound for senders'))
 - Whether HomeView software 27.2 is still the current version on 7 Dec 2026 (looked: Apple Newsroom HomeView release; apple.com/apple-homeview/specs)
+
+## Follow-up 1: engine-to-host link, services hosting, OTA, voice (`followup-1`)
+
+45 findings; 66 tool calls.
+
+
+### FUP1-01
+
+**Capability API transport in GeckoView** · pdf-claim · status `partly-confirmed` · impact `plan-changing` · plan pp. 6 · affects: Phase 0, System architecture, Repository scaffold (packages/bridge, device/glass-host), Track A, Track B
+
+- Plan: It exposes a single local Capability API (camera frame, mic, display, storage, speaker) over a local interface. The web UI never calls Android directly; it calls the Capability API. Swap GeckoView for an updated WebView, or the whole host, and the UI is unaffected.
+- Finding: GeckoView's documented page-to-app route is a bundled WebExtension using native messaging (runtime.sendNativeMessage / runtime.connectNative, received in the app via setMessageDelegate). The docs call extensions the preferred way to reach web content. Page-side content scripts can use these APIs only with the nativeMessagingFromContent permission, and the APIs need geckoViewAddons. So the plan's unnamed 'local interface' is either an extension or an engine-neutral channel such as a loopback HTTP/WebSocket server in glass-host. Only the second keeps 'swap the engine and the UI is unaffected' true without one adapter per engine (inference). Phase 0 should freeze message shapes and name the transport.
+- Source (1-primary): https://source.firefox.dev/docs/mobile/android/geckoview/consumer/web-extensions.html
+- Quote:
+
+  > GeckoView allows bidirectional communication with Web pages through extensions. ... Extensions are the preferred way to interact with Web content. ... Content scripts can access these messaging APIs if the nativeMessagingFromContent permission is present,
+
+- Note: The suggested firefox-source-docs.mozilla.org URL now 301-redirects to source.firefox.dev; the page is undated. It neither offers nor disclaims a WebView-style injected interface. It also says: 'To install a bundled extension in GeckoView, simply call WebExtensionController.installBuiltIn.' and 'E.g. resource://android/assets/messaging/ will point to the /assets/messaging/ folder present in the APK.'
+
+- **Verifier:** upheld (high confidence).
+  Source: https://firefox-source-docs.mozilla.org/mobile/android/geckoview/consumer/web-extensions.html
+
+  > Extensions are the preferred way to interact with Web content. ... GeckoView allows bidirectional communication with Web pages through extensions. ... runtime.sendNativeMessage for one-off messages. runtime.connectNative for connection-based messaging. Note: these APIs are only available when the geckoViewAddons permission is present in the manifest.json file of the extension. Content scripts run in an isolated environment with access to the web page. Content scripts can access these messaging APIs if the nativeMessagingFromContent permission is present, in addition to the geckoViewAddons permission. These permissions are not documented on MDN, and are only available to privileged extensions such as built-in extensions.
+
+### FUP1-02
+
+**Engine swap: WebView exposes a different bridge** · gap-question · status `answered` · impact `plan-changing` · plan pp. 6 · affects: Phase 0, System architecture, Repository scaffold (packages/bridge), Decisions table (How the UI runs)
+
+- Plan: Swap GeckoView for an updated WebView, or the whole host, and the UI is unaffected.
+- Finding: Android WebView binds host code with addJavascriptInterface, which injects a named global object that page JavaScript calls directly (e.g. Android.showToast()). GeckoView offers extension native messaging instead (FUP1-01). The two engines give page code different APIs. The UI stays unaffected by an engine swap only if packages/bridge hides the transport behind one typed interface, or uses a channel both engines share (e.g. loopback WebSocket/HTTP to glass-host).
+- Source (1-primary): https://developer.android.com/develop/ui/views/layout/webapps/webview
+- Quote:
+
+  > To bind a new interface between your JavaScript and Android code, call addJavascriptInterface, passing it a class instance to bind to your JavaScript and an interface name that your JavaScript can call to access the class. ... There's no need to initialize the Android interface from JavaScript. The WebView automatically makes it available to your web page.
+
+- Note: Fetched 2026-12-07; no page date shown.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://developer.android.com/develop/ui/views/layout/webapps/webview
+
+  > To bind a new interface between your JavaScript and Android code, call addJavascriptInterface, passing it a class instance to bind to your JavaScript and an interface name that your JavaScript can call to access the class. ... There's no need to initialize the Android interface from JavaScript. The WebView automatically makes it available to your web page.
+
+### FUP1-03
+
+**Camera and mic data path into MediaPipe in the web layer** · gap-question · status `answered` · impact `plan-changing` · plan pp. 6 · affects: Phase 0, Phase 4, Track A, Track C, Repository scaffold (packages/bridge, packages/vision)
+
+- Plan: It exposes a single local Capability API (camera frame, mic, display, storage, speaker) over a local interface.
+- Finding: GeckoView's page-to-app messages arrive in the app as a JSONObject (or a primitive). The doc describes no binary or streaming channel. Pushing 30 fps camera frames through this bridge is therefore supported by no source (flagged inference: a per-frame JSON hop is unlikely to keep up). The engine's own route for camera and mic into page JavaScript is media capture inside GeckoView, gated by the host's PermissionDelegate (FUP1-04). So the Closet's 'camera frame' capability should be capture inside the engine feeding @mediapipe/tasks-vision directly, with the Capability API carrying permission and state, not frames. That changes what Phase 0 freezes.
+- Source (1-primary): https://source.firefox.dev/docs/mobile/android/geckoview/consumer/web-extensions.html
+- Quote:
+
+  > The type of message will be JSONObject when the extension sends a javascript object, ... but could also be a primitive type if the extension sends one,
+
+- Note: The doc gives no throughput figures; 'cannot carry 30 fps' is inference. GeckoView capture on this unit is untested (see FUP1-08, FUP1-10).
+
+- **Verifier:** upheld (high confidence).
+  Source: https://firefox-source-docs.mozilla.org/mobile/android/geckoview/consumer/web-extensions.html
+
+  > The type of message will be JSONObject when the extension sends a javascript object, but could also be a primitive type if the extension sends one, e.g. for runtime.browser.sendNativeMessage("browser", "Hello World!"); the type of message will be java.util.String.
+
+### FUP1-04
+
+**GeckoView media permission path (PermissionDelegate)** · gap-question · status `answered` · impact `plan-detail` · plan pp. 6 · affects: Phase 2, Phase 4, Track B, Repository scaffold (device/glass-host)
+
+- Plan: The web UI never calls Android directly; it calls the Capability API.
+- Finding: In GeckoView a page's camera or mic request reaches the host through GeckoSession.PermissionDelegate. onMediaPermissionRequest chooses and grants the video and audio source. onAndroidPermissionsRequest asks the app to obtain Android runtime permissions such as CAMERA and RECORD_AUDIO, which the docs say is 'typically handled by a system permission dialog'. On a unit with no touchscreen, glass-host must implement both callbacks itself, and the Android permissions must already be granted (FUP1-05 to FUP1-07).
+- Source (1-primary): https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/GeckoSession.PermissionDelegate.html
+- Quote:
+
+  > Request content media permissions, including request for which video and/or audio source to use. ... Request Android app permissions. ... typically handled by a system permission dialog.
+
+- Note: The javadoc is for mozilla-central (current). The GeckoView release that still runs on API 23 may differ (android-platform lens). The permissions parameter lists 'android.Manifest.permission.CAMERA android.Manifest.permission.RECORD_AUDIO'.
+
+### FUP1-05
+
+**Runtime permissions with no touchscreen: ADB** · gap-question · status `answered` · impact `plan-detail` · plan pp. 18 · affects: Phase 2, End-to-end run and deploy flow (step 5), Track B, Repository scaffold (device/provisioning)
+
+- Plan: Install. Push the web bundle into the host's assets (or serve it from a device-local server); install the glass-host APK; set it as Android's default HOME via the sanctioned flow.
+- Finding: On API 23, 'adb shell pm grant <package> <permission>' can grant any permission declared in the manifest, and the install option -g grants all manifest permissions. So glass-host's CAMERA and RECORD_AUDIO can be granted over authorized ADB with no on-screen dialog. The plan's install step should say so.
+- Source (1-primary): https://developer.android.com/tools/adb
+- Quote:
+
+  > Grant a permission to an app. On devices running Android 6.0 (API level 23) and higher, the permission can be any permission declared in the app manifest. ... `-g`: Grant all permissions listed in the app manifest.
+
+- Note: The PDF cites this page (p.26) for adb install and am start. Fetched 2026-12-07.
+
+### FUP1-06
+
+**Runtime permissions with no touchscreen: device-owner policy** · gap-question · status `answered` · impact `plan-detail` · plan pp. 6 · affects: Phase 2, Phase 6, Track B
+
+- Plan: It exposes a single local Capability API (camera frame, mic, display, storage, speaker) over a local interface.
+- Finding: On API 23 a device-owner app can set a policy that auto-grants or auto-denies runtime permission requests (setPermissionPolicy), or set one app's grant state (setPermissionGrantState). Both apply only to apps with targetSdkVersion 23 or later. Upstream's supervisor uses this to grant camera and mic to its own Home over the LAN; a glass-host device owner could do the same without a USB visit.
+- Source (1-primary): https://developer.android.com/about/versions/marshmallow/android-6.0
+- Quote:
+
+  > A Profile or Device Owner can set a permission policy for all runtime requests of all applications using setPermissionPolicy(), to either prompt the user to grant the permission or automatically grant or deny the permission silently.
+
+- Note: AOSP 6.0.1 DevicePolicyManager.java javadoc (https://github.com/aosp-mirror/platform_frameworks_base/blob/android-6.0.1_r1/core/java/android/app/admin/DevicePolicyManager.java): 'it only applies to applications built with a {@code targetSdkVersion} of {@link android.os.Build.VERSION_CODES#M} or later.' Upstream ota-updates.md: its supervisor 'cannot grant permissions to another app'.
+
+### FUP1-07
+
+**Runtime permissions with no touchscreen: upstream practice** · gap-question · status `answered` · impact `plan-detail` · plan pp. 6 · affects: Phase 2, Track B, Repository scaffold (device/provisioning)
+
+- Plan: It exposes a single local Capability API (camera frame, mic, display, storage, speaker) over a local interface.
+- Finding: Upstream hit this exact problem on this hardware. It grants at USB install (its install-home step uses '-r -g'), by 'pm grant' over USB, or after a LAN update through its supervisor.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/voice.md
+- Quote:
+
+  > A Mirror has nothing to tap "Allow" on. An installation over USB grants it. ... With the USB cable instead: `adb shell pm grant dev.mirror.repurpose android.permission.RECORD_AUDIO`.
+
+- Note: voice.md last commit 2026-11-18. getting-started.md (https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/getting-started.md): install-home 'installs it with `-r -g` (including runtime permission grants such as location and camera)'.
+
+### FUP1-08
+
+**First gate that proves our app can capture from the OV5640** · pdf-claim · status `partly-confirmed` · impact `plan-changing` · plan pp. 21, 24 · affects: Phase 1, Phase 2, Phase 4, Risks, Track B, Track C
+
+- Plan: Camera access to a third-party app. ... confirm your own app can open the OV5640 after the launcher is replaced. (p.24); Phase 1 ... Gate: real specs read off the device; nothing flashed. / Phase 2 - Glass host. ... load a placeholder page; set as default HOME. Gate: our engine renders full-screen at 1080x1920 and survives reboot. / Phase 1's reading tells you how far the frontier really is. (p.21)
+- Finding: A third-party launcher replacement can open the camera on the factory image: upstream Mirror Home does, via the Camera1 API. But it deliberately picks the smallest preview size and the lowest frame rate, and its user guide calls this a 160x120 motion monitor. No fetched source shows any third-party app capturing at a size or rate usable for the Closet on stock firmware. In the plan no gate opens the camera from our app before Phase 4: Phase 1 is read-only and Phase 2 loads a placeholder page. Phase 1 cannot reveal the frontier; it is found only after the Mac-side Closet work. A capture check in Phase 2's gate (GeckoView capture in glass-host at the Closet's target size, fps logged) would surface it early.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/android/mirror-home/src/main/java/dev/mirror/repurpose/MotionDetectionManager.java
+- Quote:
+
+  > Camera opened = Camera.open(cameraId); ... Camera.Size selectedSize = smallestPreviewSize(parameters.getSupportedPreviewSizes()); ... Integer frameRate = lowestFrameRate(parameters.getSupportedPreviewFrameRates());
+
+- Note: MotionDetectionManager.java last commit 2026-08-24. docs/user-guide.md (last commit 2026-12-07, https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/user-guide.md): 'its built-in camera can run a 160x120 local motion monitor. It compares luminance changes, immediately discards every frame'. The Phase 2 capture check is a suggestion, not a source claim.
+
+- **Verifier:** upheld (medium confidence).
+  Source: https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/android/mirror-home/src/main/java/dev/mirror/repurpose/MotionDetectionManager.java
+
+  > Camera opened = Camera.open(cameraId); ... Camera.Size selectedSize = smallestPreviewSize(parameters.getSupportedPreviewSizes()); ... Integer frameRate = lowestFrameRate(parameters.getSupportedPreviewFrameRates()); [docs/user-guide.md: "The IFC6309 MIRROR reports no ambient-light sensor, but its built-in camera can run a 160x120 local motion monitor."]
+
+### FUP1-09
+
+**Camera on the research image** · pdf-claim · status `confirmed` · impact `plan-detail` · plan pp. 24 · affects: Risks, Hardware table (camera), Phase 4
+
+- Plan: Preview, photos, and software-encoded video are reported working on a research image with brightness/startup limits
+- Finding: Confirmed, with limits the plan should carry. The research image needed a replacement camera userspace plus compatibility patches, so it is not the stock firmware this plan keeps. The camera was dark and noisy and sometimes failed to start. Software recording ran at about 23 fps, not 30, and the README says these results do not prove camera operation on the new firmware.
+- Source (1-primary): https://github.com/Onemoremichael/lulu-mirror-software-only/blob/main/camera/README.md
+- Quote:
+
+  > These fixes made the original research installation produce coherent preview and photos. ... Those results do not prove camera operation on the new firmware. The original research camera was dark/noisy and sometimes failed to start; software recording was roughly 23 fps rather than guaranteed 30 fps.
+
+- Note: Repo pushed 2026-10-21; GitHub reports no licence. README: 'Its original kernel and replacement HY22 camera userspace disagree about sensor structure sizes, one ISP ioctl layout, sensor mode dimensions and UYVY/YUYV format.' The ~23 fps figure sits below the hardware table's '1080p30 cap' (p.11), which is the device lens's row.
+
+### FUP1-10
+
+**GeckoView camera capture API on this camera HAL** · gap-question · status `answered` · impact `plan-detail` · plan pp. 24 · affects: Phase 1, Phase 2, Phase 4, Risks
+
+- Plan: confirm your own app can open the OV5640 after the launcher is replaced.
+- Finding: Firefox's Android camera capture uses Camera2 only when libwebrtc's Camera2Enumerator.isSupported() is true. That check returns false if any camera reports INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY, and capture then falls back to Camera1Enumerator. Camera1 is the API behind upstream's working motion monitor. Which branch runs here depends on the unit's Camera2 hardware level, which no fetched source reports; Phase 1's read-only pass could record it.
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/main/dom/media/systemservices/android_video_capture/java/src/org/webrtc/videoengine/VideoCaptureDeviceInfoAndroid.java
+- Quote:
+
+  > if (Camera2Enumerator.isSupported(context)) { return createDeviceList(new Camera2Enumerator(context)); ... return createDeviceList(new Camera1Enumerator());
+
+- Note: Read from Firefox main on 2026-12-07. A GeckoView release old enough to run on API 23 may carry different capture code. libwebrtc check (https://github.com/mozilla-firefox/firefox/blob/main/third_party/libwebrtc/sdk/android/api/org/webrtc/Camera2Enumerator.java): '== CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY) { return false;'.
+
+### FUP1-11
+
+**Design canvas: the six boards exist** · pdf-claim · status `confirmed` · impact `plan-detail` · plan pp. 11, 26 · affects: Sources, Designs, CLAUDE.md, Repository scaffold (docs/design)
+
+- Plan: Studio Mirror design canvas - the six boards. (p.26); Six boards are the visual spec for this build ... They live on the Studio Mirror design canvas; each name below opens its board. (p.11)
+- Finding: The canvas behind the PDF link (title 'Studio Mirror Home View — 1080×1920') holds exactly six board files, matching the PDF's six #artboard- anchors: Main, Closet, Remote, AirPlayPhone, AirPlayHeadset and AirPlayPath. It is a typed Design-canvas artifact and private to the owner. Anyone not signed in as the owner, including a fresh agent session on another account, cannot open the PDF's Designs links.
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa
+- Quote:
+
+  > "order": [ "Main.dc.html", "Closet.dc.html", "Remote.dc.html", "AirPlayPhone.dc.html", "AirPlayHeadset.dc.html", "AirPlayPath.dc.html" ]
+
+- Note: Read on 2026-12-07 with the artifacts tools (get_artifact, list_files, read_file of project/canvas.json); version 1796694440-3849. canvas.json 'createdOnFiles' at 2026-12-05T16:00:00Z. get_artifact reports "read":"owner" and "link_fails_for":"everyone but the user". read_artifact does not serve typed artifacts; the boards are files under project/.
+
+### FUP1-12
+
+**Home view board** · pdf-claim · status `confirmed` · impact `none` · plan pp. 12 · affects: Designs, Phase 3
+
+- Plan: Home view | 1080 x 1920 | 13 round icons in rows of 4, 5 and 4; a rail with Apps, Store and Settings; page dots; black background | Phase 3 | App lineup; Store and Settings screens are not drawn
+- Finding: Confirmed. Main.dc.html is 1080x1920. It has 13 round 100px icons in rows of 4, 5 and 4 (rows at top 638.3px, 800px and 961.7px). There is a left rail with Apps, Store and Settings, page dots ('pages' prop, default 2), and a default background of #000. Both the Store and Settings rail links point back to Main.dc.html; no Store or Settings board exists.
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa#artboard-Main
+- Quote:
+
+  > <a href="Main.dc.html" class="ti" aria-label="Store" style="top:60px"> ... <a href="Main.dc.html" class="ti" aria-label="Settings" style="top:112px"> ... "default":"Mirror (black)"
+
+- Note: Interactive board. It also offers a 'Room preview' backdrop option (prop 'backdrop', options 'Mirror (black)' and 'Room preview'). canvas.json lists it at w 1080, h 1920.
+
+### FUP1-13
+
+**Home board's 13 sample apps vs the four preloaded apps** · pdf-claim · status `partly-confirmed` · impact `plan-detail` · plan pp. 2, 14 · affects: Decisions table, Phase 3, Repository scaffold (apps/photos), Designs
+
+- Plan: First-page app lineup | The 13 apps on the home view board are sample content (p.2); Preloaded apps ship inside the home bundle so they appear on boot: clock, weather, photos, calendar. The board's first page shows 13 sample apps; these four are built first (p.14)
+- Finding: The board's 13 apps are Gallery, Music, Weather, Widgets / Clock, Fitness, Closet, Mindful, Podcasts / Notes, Calendar, Home, Tools. Clock, Weather and Calendar match three of the four preloaded apps. There is no 'Photos' icon; the nearest is 'Gallery', so the scaffold's apps/photos and the board disagree on the name. Closet is one of the 13 and links to the Closet board, so the 'sample' lineup already contains the Phase 4 app.
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa#artboard-Main
+- Quote:
+
+  > <span class="lbl">Gallery</span> ... <span class="lbl">Clock</span> ... <a class="app" href="Closet.dc.html" aria-label="Open Closet"
+
+- Note: Read 2026-12-07.
+
+### FUP1-14
+
+**Closet board** · pdf-claim · status `confirmed` · impact `none` · plan pp. 12 · affects: Designs, Phase 4, Phase 5
+
+- Plan: Closet | 1080 x 1920 | Live camera view; four categories of four items; five colours; sizes XS to XL; Bring It to Me and Order | Phases 4 and 5
+- Finding: Confirmed. Closet.dc.html is 1080x1920 and frames a 'Live camera view' area. It has four categories of four items: Dresses (Wrap, Slip, Shirt, Knit), Tops (Tee, Tank, Blouse, Knit), Bottoms (Trouser, Jean, Short, Skirt) and Shoes (Sneaker, Boot, Flat, Sandal). There are five colours (Black, Navy, Sage, Clay, Bone), sizes XS to XL, and 'Bring It to Me' and 'Order' buttons. A 'Camera on' indicator is also drawn.
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa#artboard-Closet
+- Quote:
+
+  > Live camera view ... const sizeList = ['XS','S','M','L','XL']; ... Bring It to Me ... Order
+
+- Note: Interactive board. Its default state is Dresses / Wrap Dress / Black / size index 2 (M); visual-regression baselines must use that state.
+
+### FUP1-15
+
+**Closet placeholders [YOUR STORE] and [PRICE]** · pdf-claim · status `partly-confirmed` · impact `plan-detail` · plan pp. 2, 12 · affects: Decisions table, Designs, Phase 5
+
+- Plan: Store behind Closet | The board carries [YOUR STORE] and [PRICE] placeholders | Open | Your pick, before Phase 5 (p.2); Still open: [YOUR STORE] and [PRICE] (p.12)
+- Finding: The live board carries only [PRICE], as the Closet's itemPrice. No '[YOUR STORE]' text appears on any of the six live boards; the only store element is the home rail's 'Store' button, which has no screen. The PDF's 7 Dec snapshot may differ, but the PDF makes the live boards the source of truth. The store decision stays open, but the Decisions table's wording is wrong.
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa#artboard-Closet
+- Quote:
+
+  > itemPrice: '[PRICE]',
+
+- Note: All six project/*.dc.html files were read on 2026-12-07.
+
+### FUP1-16
+
+**Phone remote board** · pdf-claim · status `confirmed` · impact `none` · plan pp. 13 · affects: Designs, Phase 3
+
+- Plan: Phone remote | 390 x 844 | Touch surface; Back, Home, Play/pause and Voice; Open Closet; volume | Phase 3 | Pairing screen is not drawn
+- Finding: Confirmed. Remote.dc.html is 390x844. It draws a 'Studio Mirror' selector and a 'Connected' label, a touch surface ('Swipe to move · tap to select'), Back, Home, 'Play or pause' and Voice buttons, 'Open Closet', and Volume down/up. Only the connected state is drawn; no pairing or QR screen exists.
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa#artboard-Remote
+- Quote:
+
+  > Connected ... Swipe to move · tap to select ... aria-label="Play or pause" ... aria-label="Voice" ... Open Closet
+
+- Note: canvas.json lists it at w 390, h 844.
+
+### FUP1-17
+
+**AirPlay iPhone board** · pdf-claim · status `confirmed` · impact `none` · plan pp. 13 · affects: Designs, AirPlay route
+
+- Plan: AirPlay: iPhone | 1080 x 1920 | Where an iPhone's screen lands: an 883 x 1920 strip | AirPlay test | Receiver untested
+- Finding: Confirmed. AirPlayPhone.dc.html is 1080x1920. It scales a phone screen (props default 1206 x 2622) to fit the panel and prints the size. With the defaults its script gives round(1206 x 1920/2622) = 883, so 883 x 1920. The board itself marks the figure untested.
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa#artboard-AirPlayPhone
+- Quote:
+
+  > "screenWidth":{"editor":"int","default":1206 ... "screenHeight":{"editor":"int","default":2622 ... Fit-to-panel math. Untested on the mirror.
+
+- Note: 883 x 1920 is computed at render time by the board's script (feedSize); it is not stored as text.
+
+### FUP1-18
+
+**AirPlay Vision Pro board** · pdf-claim · status `confirmed` · impact `none` · plan pp. 13 · affects: Designs, AirPlay route
+
+- Plan: AirPlay: Vision Pro | 1080 x 1920 | Where a Vision Pro view lands: a 1080 x 608 band | AirPlay test | 16:9 feed is assumed
+- Finding: Confirmed. AirPlayHeadset.dc.html is 1080x1920. Its default feed of 1920 x 1080 scales to 1080 x 607.5, which its script rounds to 608. The board states the 16:9 assumption.
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa#artboard-AirPlayHeadset
+- Quote:
+
+  > 16:9 is assumed. Apple states only “up to 1080p”. Untested on the mirror.
+
+- Note: Props viewWidth default 1920 and viewHeight default 1080.
+
+### FUP1-19
+
+**AirPlay signal-path board** · pdf-claim · status `confirmed` · impact `plan-detail` · plan pp. 13 · affects: AirPlay route, Designs
+
+- Plan: AirPlay: signal path | 1080 x 1500 | Apple device, receiver app, panel, and the five checks | AirPlay test | Checks not yet run
+- Finding: Confirmed: 1080x1500, showing Apple device, then 'Receiver app on the mirror', then 'Mirror panel, 1080 × 1920', plus a five-item 'Test on the mirror first' list. The board's checks are worded differently from the p.18 gate. Check 1 says 'installs on Android 6.0.1 over ADB' where p.18 says 'installs and opens'. Check 2 names 'iPhone and on Vision Pro'. Check 4 drops 'at 1080p and 30 fps'. Its background is #0f1012, not pure black; it is a diagram, not a mirror screen.
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa#artboard-AirPlayPath
+- Quote:
+
+  > The receiver app installs on Android 6.0.1 over ADB. ... The mirror shows up in the mirroring list on iPhone and on Vision Pro. ... Motion stays smooth on the Snapdragon 410E.
+
+- Note: Board footer: 'Apple device behaviour checked against Apple Support pages on 6 Dec 2026.'
+
+### FUP1-20
+
+**Board sizes vs the 1080x1920 rules** · pdf-claim · status `partly-confirmed` · impact `plan-changing` · plan pp. 13, 21, 23 · affects: CLAUDE.md, Testing and audit strategy, Repository scaffold (tooling/visual-regression, docs/design, remote/), Phase 0, Phase 6
+
+- Plan: Screens are built to the design boards exported in docs/design/ (PNG at 1080x1920). (p.23); Snapshot the home view and every app at 1080x1920 ... The first baselines are the design boards, exported at 1080x1920. (p.21); Native pixels. Boards are drawn at 1080 x 1920 (p.13)
+- Finding: Four of the six boards are 1080x1920, but the phone remote is 390x844 and the AirPlay signal path is 1080x1500. So CLAUDE.md's 'PNG at 1080x1920' and the 'every app at 1080x1920' snapshot rule cannot cover all six. The remote PWA needs its own 390x844 baseline and viewport in tooling/visual-regression and docs/design. The signal-path board is a diagram that ships no screen.
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa
+- Quote:
+
+  > "Remote.dc.html": { "x": 2480, "y": 0, "w": 390, "h": 844, ... "AirPlayPath.dc.html": { "x": 2480, "y": 2360, "w": 1080, "h": 1500,
+
+- Note: Sizes from project/canvas.json, read 2026-12-07.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa
+
+  > project/canvas.json: "Main.dc.html": {"w": 1080, "h": 1920}, "Closet.dc.html": {"w": 1080, "h": 1920}, "Remote.dc.html": { "x": 2480, "y": 0, "w": 390, "h": 844, "title": "Phone remote" }, "AirPlayPhone.dc.html": {"w": 1080, "h": 1920}, "AirPlayHeadset.dc.html": {"w": 1080, "h": 1920}, "AirPlayPath.dc.html": { "x": 2480, "y": 2360, "w": 1080, "h": 1500, "title": "AirPlay route — signal path and open tests" }
+
+### FUP1-21
+
+**Can the canvas export boards as PNG** · gap-question · status `answered` · impact `plan-detail` · plan pp. 21, 23 · affects: Repository scaffold (docs/design), Testing and audit strategy, Phase 0
+
+- Plan: The first baselines are the design boards, exported at 1080x1920.
+- Finding: The canvas type's own reference confirms the canvas has PNG and PDF exports. It does not say whether one board can be exported alone at 1:1 native pixels (1080x1920, 390x844, 1080x1500), so producing docs/design/ PNGs at exact size is unverified (see notFound).
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa
+- Quote:
+
+  > It draws a 640×112 card that opens the artifact, and PNG and PDF exports leave it out.
+
+- Note: Quote is from the canvas type's file artifact-type/reference/make-from-this.md, read 2026-12-07. The type's SKILL.md names only 'Share › Export › Send to' for other apps and documents no export size option.
+
+### FUP1-22
+
+**Board file format (rendering outside the canvas)** · gap-question · status `answered` · impact `plan-detail` · plan pp. 23 · affects: Repository scaffold (docs/design, tooling/visual-regression), Testing and audit strategy, Phase 0
+
+- Plan: Screens are built to the design boards exported in docs/design/ (PNG at 1080x1920). Compare against them; do not restyle from memory.
+- Finding: Each board is a Design Component page (.dc.html), not plain HTML. It loads the canvas runtime (./support.js), wraps its markup in <x-dc>, fills {{hole}} bindings from a 'class Component extends DCLogic' script, and declares props. A PNG baseline must therefore come from the canvas's own export or a render that includes its runtime. Main and Closet have a 'backdrop' prop (default 'Mirror (black)', option 'Room preview') and Main a 'pages' prop (default 2), so exports must pin these defaults.
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa#artboard-Main
+- Quote:
+
+  > <script src="./support.js"></script> ... "backdrop":{"editor":"enum","options":["Mirror (black)","Room preview"],"default":"Mirror (black)" ... class Component extends DCLogic {
+
+- Note: Read 2026-12-07.
+
+### FUP1-23
+
+**Font specified by the boards** · gap-question · status `answered` · impact `plan-detail` · plan pp. 23 · affects: Repository scaffold (packages/ui), Phase 0, Designs, Engineering principles (Local-first)
+
+- Plan: Screens are built to the design boards exported in docs/design/ (PNG at 1080x1920). Compare against them; do not restyle from memory.
+- Finding: Every board sets font-family 'Inter, system-ui, sans-serif' and loads Inter from Google Fonts: weight 500 on Main, 500/600/700 on Closet, 500/600 on Remote and the AirPlay boards. The UI font is therefore fixed by the boards, not the brief (re WEB-29). To stay local-first, packages/ui should bundle Inter rather than fetch fonts.googleapis.com at runtime on the device (inference).
+- Source (1-primary): https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa#artboard-Main
+- Quote:
+
+  > <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500&amp;display=swap" rel="stylesheet"> ... font-family:Inter,system-ui,sans-serif
+
+- Note: Inter's licence was not checked here.
+
+### FUP1-24
+
+**Is a weather proxy needed: NWS CORS** · gap-question · status `answered` · impact `plan-changing` · plan pp. 14 · affects: Track D, Phase 3, Repository scaffold (services/weather-proxy), Engineering principles (one weather client), End-to-end run and deploy flow
+
+- Plan: For weather, use the US National Weather Service API (api.weather.gov), the authoritative government feed, behind our weather-proxy service so we cache and normalize it.
+- Finding: api.weather.gov allows cross-origin calls from any origin. A GET to /points returned 'access-control-allow-origin: *', and the preflight allows GET with the API-Key and User-Agent request headers. A forecast call with Origin 'resource://android' and a Firefox-for-Android-style User-Agent returned 200 with the same header. Responses carry public Cache-Control: 64274 s on /points and 3600 s on the forecast. The web app in GeckoView can therefore call NWS directly and lean on HTTP caching, with normalising in the shared weather client. That makes weather-proxy optional, and Phase 3's 'weather live' gate would need no always-on server.
+- Source (1-primary): https://api.weather.gov/points/39.7456,-97.0892
+- Quote:
+
+  > access-control-allow-origin: * ... access-control-allow-methods: GET ... access-control-allow-headers: API-Key, User-Agent
+
+- Note: Response headers read with curl on 2026-12-08 04:13 UTC (evening of 7 Dec, US time). Forecast call tested: https://api.weather.gov/gridpoints/TOP/32,81/forecast ('HTTP/2 200', 'access-control-allow-origin: *', 'cache-control: public, max-age=3600, s-maxage=3600'). Headers can change without notice.
+
+- **Verifier:** not upheld (high confidence). The main point holds but the cache figures need restating. In this task, GET /points/39.7456,-97.0892 returned 200 with 'access-control-allow-origin: *' and 'cache-control: public, max-age=63174, s-maxage=86400'. The OPTIONS preflight returned 'access-control-allow-methods: GET', 'access-control-allow-headers: API-Key, User-Agent' and 'access-control-allow-origin: *'. The forecast (gridpoints/TOP/32,81), requested with Origin 'resource://android' and a Firefox-for-Android User-Agent, returned 200 with ACAO * and 'cache-control: public, max-age=2776, s-maxage=3600'. max-age counts down to a fixed Expires time, so '64274 s' and '3600 s' were true only at one moment. The fixed values are s-maxage 86400 (points) and 3600 (forecast), and a browser cache in GeckoView uses the shorter max-age. The NWS docs say the API 'was designed with a cache-friendly approach that expires content based upon the information life cycle'. They favour direct calls: 'Proxies are more likely to reach the limit, whereas requests directly from clients are not likely.' But they also say the User-Agent requirement 'will be replaced with an API key in the future', which would put a key in the web bundle. So weather-proxy is optional today and stays the fallback if keys arrive.
+  Source: https://api.weather.gov/points/39.7456,-97.0892
+
+  > HTTP/2 200 / access-control-allow-origin: * / cache-control: public, max-age=63174, s-maxage=86400 ; preflight: access-control-allow-methods: GET / access-control-allow-headers: API-Key, User-Agent / access-control-allow-origin: * ; forecast: HTTP/2 200 / access-control-allow-origin: * / cache-control: public, max-age=2776, s-maxage=3600
+
+### FUP1-25
+
+**Can page fetch set User-Agent in Gecko** · gap-question · status `answered` · impact `plan-detail` · plan pp. 14 · affects: Track D, Phase 3
+
+- Plan: behind our weather-proxy service so we cache and normalize it.
+- Finding: MDN says User-Agent is no longer a forbidden request header and notes only Chrome as dropping it from fetch. Page code in Gecko may therefore set it, and NWS's preflight allows it (FUP1-24). The page names no Firefox version, so confirm this in the pinned GeckoView.
+- Source (1-primary): https://developer.mozilla.org/en-US/docs/Glossary/Forbidden_request_header
+- Quote:
+
+  > The User-Agent header used to be forbidden, but no longer is. However, Chrome still silently drops the header from Fetch requests (see Chromium bug 571722).
+
+- Note: Page last modified May 7, 2026.
+
+### FUP1-26
+
+**Host-level User-Agent in GeckoView** · gap-question · status `answered` · impact `plan-detail` · plan pp. 14 · affects: Phase 2, Track B, Track D
+
+- Plan: behind our weather-proxy service so we cache and normalize it.
+- Finding: GeckoView lets the host override the session user agent (GeckoSessionSettings.Builder.userAgentOverride). glass-host can therefore send one identifying User-Agent on every request with no page code, meeting NWS's identification rule even if page-level header setting were unavailable.
+- Source (1-primary): https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/GeckoSessionSettings.Builder.html
+- Quote:
+
+  > Override the user agent.
+
+- Note: Javadoc for mozilla-central (current).
+
+### FUP1-27
+
+**NWS terms for direct client calls** · gap-question · status `answered` · impact `plan-detail` · plan pp. 9, 14 · affects: Track D, Phase 3, Engineering principles (No secrets in the repo)
+
+- Plan: behind our weather-proxy service so we cache and normalize it. (p.14); No secrets in the repo; owner-signed builds. Keys live outside version control. (p.9)
+- Finding: NWS requires a User-Agent that identifies the application. It needs no key today but says an API key will replace this in future, and it describes the API as cache-friendly. If the web app calls NWS directly and a key arrives, the key would sit on the device or in the bundle. That argues for keeping weather-proxy as a documented fallback rather than deleting it.
+- Source (1-primary): https://www.weather.gov/documentation/services-web-api
+- Quote:
+
+  > A User Agent is required to identify your application. ... This will be replaced with an API key in the future. ... The API was designed with a cache-friendly approach that expires content based upon the information life cycle.
+
+- Note: Page 'Updated 3/24/2026'. BAK-03 already covered the User-Agent requirement.
+
+### FUP1-28
+
+**Precedent: weather fetched and cached on the unit** · gap-question · status `answered` · impact `plan-detail` · plan pp. 14 · affects: Track D, Phase 3
+
+- Plan: behind our weather-proxy service so we cache and normalize it.
+- Finding: On this hardware, upstream Mirror Home gets weather with no server: it calls Open-Meteo from the device and keeps its own cache file in app storage.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/android/mirror-home/src/main/java/dev/mirror/repurpose/WeatherProvider.java
+- Quote:
+
+  > cacheFile = new File(this.context.getFilesDir(), "weather-cache.json"); ... "https://geocoding-api.open-meteo.com/v1/search?language=en&format=json&count="
+
+- Note: WeatherProvider.java last commit 2026-10-05. Upstream uses Open-Meteo, not NWS.
+
+### FUP1-29
+
+**Production host for the Python services** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 7, 9, 18 · affects: Track D, Phase 4, Phase 5, End-to-end run and deploy flow, Engineering principles, Decisions table
+
+- Plan: # backend, each a deployable unit (p.7); Services run locally via Docker. No device needed. (p.18); Local-first, cloud-optional. ... The device works with no internet beyond those. / No secrets in the repo; owner-signed builds. Keys live outside version control. (p.9)
+- Finding: The plan names a dev host (Docker on the Mac) but no production host for weather-proxy, catalog or tryon. No source can settle this: it is an owner decision (home server, the Mac, or cloud). The answer decides where the render-provider key lives and whether 'local-first' holds. If NWS is called directly (FUP1-24 to FUP1-26), the first service that needs an always-on host is catalog (Phase 4 wardrobe browse, unless it ships as static data), then the Tier 2 render proxy (Phase 5).
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Owner decision needed; it belongs in the Decisions table. FUP1-30 gives upstream's precedent.
+
+- **Verifier:** upheld (high confidence).
+  Source: /Users/siddaksingh/Desktop/coding_projects/studio-revival/docs/build-plan.pdf
+
+  > (p.18) 1. Develop (Mac). ... Track C runs pose/overlay against the Mac webcam. Services run locally via Docker. No device needed. (p.7) services/ # backend, each a deployable unit (p.9) Backend services | Python (FastAPI) | Catalog, weather proxy, render proxy; quick to build, clean OpenAPI
+
+### FUP1-30
+
+**Precedent: where upstream runs off-device compute** · gap-question · status `answered` · impact `plan-detail` · plan pp. 9 · affects: Track D, Engineering principles, End-to-end run and deploy flow
+
+- Plan: Local-first, cloud-optional.
+- Finding: Upstream puts off-device work on a computer the owner runs at home (its 'companion'), behind a switch that is off by default; everything else stays on the Mirror. That is a precedent for hosting the plan's Python services on an owner-run home machine rather than the cloud, consistent with local-first.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/voice.md
+- Quote:
+
+  > A Mirror can also be asked for anything else, which a computer of yours then works out: that is [the assistant]\(assistant.md), a separate switch that is off unless you turn it on.
+
+- Note: voice.md last commit 2026-11-18. The repo tree lists companion/deploy/install.sh and companion/deploy/mirror-companion.service; their contents were not read.
+
+### FUP1-31
+
+**Upstream OTA supervisor: what it actually does** · pdf-claim · status `partly-confirmed` · impact `plan-changing` · plan pp. 9, 18, 21 · affects: Phase 6, Engineering principles, End-to-end run and deploy flow (step 7), CLAUDE.md
+
+- Plan: Ship new versions through the OTA supervisor, which accepts only release-signed builds, health-checks them, and rolls back on failure. (p.18); OTA accepts only release-signed builds and rolls back on a failed health check, so a bad push cannot brick the unit. (p.9); Phase 6 ... Gate: a bad build cannot brick the unit. (p.21)
+- Finding: Upstream's supervisor does all three, but only for upstream's own Home package signed with the supervisor's key. It is a separate device-owner app that stays alive while Home is replaced. It cannot update itself over the LAN, only through physical ADB, which is what keeps a bad push from removing rollback. It does not set default HOME. 'The OTA supervisor' in the plan therefore cannot carry glass-host as it is (FUP1-32).
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/ota-updates.md
+- Quote:
+
+  > The supervisor accepts only `dev.mirror.repurpose` APKs signed by the same release certificate as the supervisor. ... After PackageInstaller succeeds, the supervisor starts Mirror Home and requires both the expected package version and `/api/v1/status` response. A failed health check triggers an in-place, data-preserving downgrade using Android 6's guarded rollback install flag.
+
+- Note: ota-updates.md last commit 2026-12-07T17:30:44Z. Same page: 'Mirror OTA Supervisor is a small, separate Android device-owner application. It remains alive while Mirror Home is replaced, so a broken HOME release cannot remove the update or rollback channel.'; 'The supervisor deliberately cannot update itself over LAN.'; 'The supervisor does not select default HOME.'
+
+- **Verifier:** upheld (high confidence).
+  Source: https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/ota-updates.md
+
+  > The supervisor does not select default HOME. Mirror OTA Supervisor is a small, separate Android device-owner application. It remains alive while Mirror Home is replaced ... The supervisor accepts only `dev.mirror.repurpose` APKs signed by the same release certificate as the supervisor. ... After PackageInstaller succeeds, the supervisor starts Mirror Home and requires both the expected package version and `/api/v1/status` response. A failed health check triggers an in-place, data-preserving downgrade using Android 6's guarded rollback install flag. ... The supervisor deliberately cannot update itself over LAN. ... changing it requires a same-certificate APK installed through physical ADB. This prevents a defective supervisor update from removing the only rollback authority.
+
+### FUP1-32
+
+**Can upstream's supervisor ship glass-host** · gap-question · status `answered` · impact `plan-changing` · plan pp. 6 · affects: Phase 6, Phase 2, Track B, Repository scaffold (device/provisioning)
+
+- Plan: lululemon-mirror-repurpose ships a full replacement home app, phone web controls, and signed OTA with rollback (Apache-2.0).
+- Finding: Not unmodified. The supervisor's target package is a compile-time constant (dev.mirror.repurpose), and its install session pins that package. To ship glass-host, Phase 6 must either fork the supervisor (Apache-2.0) to accept our package, signing key and health endpoint, or build its own device-owner updater. Either way it needs the single device-owner slot (FUP1-35). Once upstream's Mirror Home is no longer HOME, its supervisor has nothing to update.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/android/ota-updater/src/main/java/dev/mirror/repurpose/updater/OtaConstants.java
+- Quote:
+
+  > static final String HOME_PACKAGE = "dev.mirror.repurpose";
+
+- Note: OtaManager.java: 'parameters.setAppPackageName(OtaConstants.HOME_PACKAGE);'. Repo licence Apache-2.0 per the GitHub API; last pushed 2026-12-07.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/android/ota-updater/src/main/java/dev/mirror/repurpose/updater/OtaConstants.java
+
+  > static final String HOME_PACKAGE = "dev.mirror.repurpose"; [OtaManager.java: parameters.setAppPackageName(OtaConstants.HOME_PACKAGE); ... "http://127.0.0.1:8787/api/v1/status"]
+
+### FUP1-33
+
+**What 'health check' means for a third-party HOME** · gap-question · status `answered` · impact `plan-detail` · plan pp. 18 · affects: Phase 6, Phase 0, Track B
+
+- Plan: health-checks them, and rolls back on failure.
+- Finding: Upstream's health check is an HTTP GET to Home's own status API on loopback port 8787, plus a check of the expected package version. For glass-host the equivalent is a status endpoint the host serves (e.g. a Capability API health call) that the updater polls after install. That endpoint belongs in the Phase 0 contracts.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/android/ota-updater/src/main/java/dev/mirror/repurpose/updater/OtaManager.java
+- Quote:
+
+  > "http://127.0.0.1:8787/api/v1/status").openConnection();
+
+- Note: Read 2026-12-07.
+
+### FUP1-34
+
+**Silent install for a non-root app on API 23** · gap-question · status `answered` · impact `plan-changing` · plan pp. 18 · affects: Phase 2, Phase 6, Track B, Repository scaffold (device/provisioning)
+
+- Plan: Ship new versions through the OTA supervisor, which accepts only release-signed builds, health-checks them, and rolls back on failure.
+- Finding: On API 23 a non-root app can install and uninstall silently only as device owner, through PackageInstaller, with no user interaction and no Google account. Enrolment is 'adb shell dpm set-device-owner <component>'. This is the route a glass-host updater needs, and it belongs in Phase 2 provisioning.
+- Source (1-primary): https://developer.android.com/about/versions/marshmallow/android-6.0
+- Quote:
+
+  > A Device Owner can now silently install and uninstall applications using the PackageInstaller APIs, independent of Google Play for Work. You can now provision devices through a Device Owner that fetches and installs apps without user interaction.
+
+- Note: adb page (https://developer.android.com/tools/adb): 'set-device-owner [options] component | Set component as active admin and its package as device owner.'
+
+- **Verifier:** upheld (high confidence).
+  Source: https://github.com/aosp-mirror/platform_frameworks_base/blob/android-6.0.1_r1/services/core/java/com/android/server/pm/PackageInstallerSession.java
+
+  > // waived if the installer is the device owner. ... mIsInstallerDeviceOwner = (dpm != null) && dpm.isDeviceOwnerApp(installerPackageName); if ((mPm.checkUidPermission(android.Manifest.permission.INSTALL_PACKAGES, installerUid) == PackageManager.PERMISSION_GRANTED) || (installerUid == Process.ROOT_UID) || mIsInstallerDeviceOwner) { mPermissionsAccepted = true; [core/res/AndroidManifest.xml 6.0.1: INSTALL_PACKAGES and DELETE_PACKAGES are protectionLevel="signature|privileged"; Android 6.0 changes page: "A Device Owner can now silently install and uninstall applications using the PackageInstaller APIs, independent of Google Play for Work."]
+
+### FUP1-35
+
+**One device owner, and enrolment preconditions** · gap-question · status `answered` · impact `plan-changing` · plan pp. 21 · affects: Phase 2, Phase 6, Decisions table, Risks
+
+- Plan: Phase 6 - Harden. ... OTA with rollback ... Gate: a bad build cannot brick the unit.
+- Finding: Android 6.0.1 allows a single device owner, and adb can set it after setup only when the unit has no accounts and no extra users. So glass-host's updater and upstream's supervisor cannot both be device owner, and the choice must be made before Phase 2 provisioning. Enrolment also fails if the unit carries an account; upstream says to stop rather than remove accounts, users or setup state.
+- Source (1-primary): https://github.com/aosp-mirror/platform_frameworks_base/blob/android-6.0.1_r1/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java
+- Quote:
+
+  > The device owner can only be set before the setup phase of the primary user has completed, except for adb if no accounts or additional users are present on the device. ... if (mDeviceOwner != null && mDeviceOwner.hasDeviceOwner()) { throw new IllegalStateException("Trying to set the device owner, but device owner "
+
+- Note: Upstream ota-updates.md step 1 expects 'no conflicting owner'; step 4 says 'do not clear setup state, remove accounts/users, or factory-reset to force enrollment.'
+
+- **Verifier:** upheld (high confidence).
+  Source: https://github.com/aosp-mirror/platform_frameworks_base/blob/android-6.0.1_r1/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java
+
+  > The device owner can only be set before the setup phase of the primary user has completed, except for adb if no accounts or additional users are present on the device. */ private void enforceCanSetDeviceOwner() { if (mDeviceOwner != null && mDeviceOwner.hasDeviceOwner()) { throw new IllegalStateException("Trying to set the device owner, but device owner " + "is already set."); } ... "Not allowed to set the device owner because there " + "are already some accounts on the device"
+
+### FUP1-36
+
+**Version-code downgrade (rollback) on API 23** · gap-question · status `answered` · impact `plan-detail` · plan pp. 9 · affects: Phase 6, Track B
+
+- Plan: OTA accepts only release-signed builds and rolls back on a failed health check, so a bad push cannot brick the unit.
+- Finding: Downgrade rollback works on API 23. 'pm install -d' allows a version-code downgrade, and in AOSP 6.0.1 the INSTALL_ALLOW_DOWNGRADE flag simply skips the downgrade check, with no debuggable-build condition (grep for IS_DEBUGGABLE / downgradePermitted found none). On the device-owner PackageInstaller path, upstream sets that flag on the hidden SessionParams.installFlags field by reflection; this is the 'guarded rollback install flag' its docs mention.
+- Source (1-primary): https://github.com/aosp-mirror/platform_frameworks_base/blob/android-6.0.1_r1/services/core/java/com/android/server/pm/PackageManagerService.java
+- Quote:
+
+  > if ((installFlags & PackageManager.INSTALL_ALLOW_DOWNGRADE) == 0) { ... checkDowngrade(pkg, pkgLite);
+
+- Note: adb page: '`-d`: Allow version code downgrade.' Upstream OtaManager.java: 'private static final int INSTALL_ALLOW_DOWNGRADE = 0x00000080;' and 'Field installFlags = PackageInstaller.SessionParams.class.getField("installFlags");'. AOSP 6.0.1 PackageInstallerService strips INSTALL_FROM_ADB and INSTALL_ALL_USERS for non-shell callers, not INSTALL_ALLOW_DOWNGRADE.
+
+### FUP1-37
+
+**Setting default HOME with no touchscreen** · gap-question · status `answered` · impact `plan-detail` · plan pp. 18 · affects: Phase 2, End-to-end run and deploy flow (step 5), Repository scaffold (device/provisioning)
+
+- Plan: install the glass-host APK; set it as Android's default HOME via the sanctioned flow.
+- Finding: Upstream sets HOME through the stock HOME settings screen or chooser, driven by scrcpy over authorized ADB because there is no touchscreen. It warns against newer 'set-home-activity' recipes on Android 6. A device-owner app has a cleaner option on API 23: addPersistentPreferredActivity pins a default handler that survives preference resets.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/getting-started.md
+- Quote:
+
+  > For no-touchscreen input, close any OTG session and use ordinary authorized scrcpy from a second terminal ... Do not substitute a modern Android `set-home-activity` recipe for this Android 6 workflow.
+
+- Note: AOSP 6.0.1 DevicePolicyManager.java javadoc (https://github.com/aosp-mirror/platform_frameworks_base/blob/android-6.0.1_r1/core/java/android/app/admin/DevicePolicyManager.java): 'handler even if the set of potential event handlers for the intent filter changes and if the intent preferences are reset.' and 'The calling device admin must be a profile owner or device owner. If it is not, a security exception will be thrown.'
+
+### FUP1-38
+
+**Install-time memory pressure on this unit** · gap-question · status `answered` · impact `plan-detail` · plan pp. 21 · affects: Phase 2, Phase 6, Risks
+
+- Plan: Gate: a bad build cannot brick the unit.
+- Finding: On this unit Android 6 compiles a whole app at install, and memory runs short. Upstream saw its supervisor killed during Home installs, and with voice listening an update starved the system. Upstream's fixes were to cut Mirror Home to a fifth of its compile size and pause the recognizer during installs. A glass-host APK that bundles GeckoView should have its install-time memory measured in Phase 2, and the updater should pause heavy processes during installs.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/ota-updates.md
+- Quote:
+
+  > Android may stop the supervisor's process while the update is installed, because memory is short at that moment: Android 6 compiles the whole app as it installs it.
+
+- Note: voice.md: 'a Mirror with voice listening has too little memory left for that: an update ran one so short that Android stopped the factory launcher and the OTA supervisor, and restarted Mirror Home four times, in the 44 seconds before the update went in.' The GeckoView APK's own size and compile cost were not measured in any source here.
+
+### FUP1-39
+
+**Web Speech recognition in GeckoView** · gap-question · status `answered` · impact `plan-changing` · plan pp. 11 · affects: Phase 0, Track A, Track B, Hardware table
+
+- Plan: Mics (2-mic array + CX20921) | far-field voice | wake + voice commands on the home view
+- Finding: MDN's compat data marks SpeechRecognition as unsupported in Firefox for Android; Firefox desktop has it from version 160. BCD has no separate GeckoView entry, so Firefox for Android is the closest data point. The web layer should not count on Web Speech recognition. 'Wake + voice commands' needs a native recognizer (as upstream uses) or a WASM one, reached through the Capability API.
+- Source (1-primary): https://github.com/mdn/browser-compat-data/blob/main/api/SpeechRecognition.json
+- Quote:
+
+  > "firefox_android": { "version_added": false, "impl_url": "https://bugzil.la/1244242" }
+
+- Note: api/SpeechRecognition.json last commit 2026-11-09.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://github.com/mdn/browser-compat-data/blob/main/api/SpeechRecognition.json
+
+  > "firefox": [ { "version_added": "160" }, { "prefix": "webkit", "version_added": "160" } ], "firefox_android": { "version_added": false, "impl_url": "https://bugzil.la/1244242" }
+
+### FUP1-40
+
+**On-device voice engine proven on Gen 1** · gap-question · status `answered` · impact `plan-changing` · plan pp. 11 · affects: Phase 0, Phase 3, Track B, Hardware table, Risks
+
+- Plan: wake + voice commands on the home view (p.11); camera and mic are privacy-sensitive, so they are consumed on-device by Track C and never leave the unit except for the one optional cloud render the user explicitly triggers. (p.11)
+- Finding: An engine that meets the privacy rule is already proven on this hardware. Upstream runs wake phrase plus commands fully on-device with Vosk, in its own process, on a first-generation Mirror. The model loads in about 5 s and uses about 125 MB of the 930 MB of RAM; listening costs about half of one core. The dashboard and background video lost no frames, and no sound leaves the unit. These figures were measured beside upstream's native dashboard, not a GeckoView UI, so the headroom left beside GeckoView is unmeasured.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/voice.md
+- Quote:
+
+  > Speech is recognised on the Mirror itself, by the open-source [Vosk](https://alphacephei.com/vosk/) recogniser. No sound leaves the Mirror, none is stored, and nothing listens until you switch voice on. ... On a first-generation Mirror it loads its model in about five seconds, holds about 125 MB of the 930 MB of memory, and uses about half of one of the four processor cores for as long as it listens
+
+- Note: voice.md last commit 2026-11-18. Upstream android/mirror-home/build.gradle: 'implementation "com.alphacephei:vosk-android:0.3.75@aar"' with minSdk 23; model vosk-model-small-en-us-0.15 (voice.md: 'It is 39 MB').
+
+- **Verifier:** not upheld (high confidence). The figures are confirmed. Upstream recognises the wake phrase and commands on the Mirror with Vosk, in a process of its own. On a first-generation Mirror the model loads in about 5 s and holds about 125 MB of the 930 MB of memory. Listening uses about half of one of the four cores. The dashboard and its background video lost no frame, and no sound leaves the Mirror for these commands. One detail is wrong: upstream's dashboard is not native. Mirror Home shows a 'configurable web dashboard' in the stock Android WebView (MainActivity.java: 'webDashboard = new WebView(this);'), with Media3 video on a native surface under or over that WebView. So the measurements were taken beside a page in the system WebView plus hardware video, not beside a GeckoView UI, and the headroom beside GeckoView is still unmeasured. Scope note: upstream's separate opt-in assistant does send the sound of non-command requests to the owner's computer.
+  Source: https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/architecture.md
+
+  > Mirror Home owns all user-facing behavior: - full-screen portrait dashboard - clock, status, and configurable web dashboard ... A single Media3 player switches serially between the ambient file and presentation media, attaching to the appropriate native surface under or over the transparent widget WebView.
+
+### FUP1-41
+
+**Vosk licence, model and Android minimum** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11 · affects: Voice (no phase yet), Engineering principles (Reproducible and lean)
+
+- Plan: far-field voice / wake + voice commands on the home view
+- Finding: Vosk's small US-English model is Apache 2.0, about 40 MB, and its makers describe it as for Android and Raspberry Pi. The Vosk library is Apache-2.0 and its Android module declares minSdkVersion 21, below the unit's API 23.
+- Source (1-primary): https://alphacephei.com/vosk/models
+- Quote:
+
+  > 40M | 9.85 (librispeech test-clean) 10.38 (tedlium) | Lightweight wideband model for Android and RPi | Apache 2.0
+
+- Note: https://github.com/alphacep/vosk-api/blob/master/android/lib/build.gradle: 'minSdkVersion 21'; vosk-api licence Apache-2.0 per the GitHub API, last pushed 2026-12-02. The models page also lists AGPL, GPL and CC-BY-NC-SA models, so check the licence per model.
+
+### FUP1-42
+
+**Picovoice Porcupine on Android 6** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11 · affects: Voice (no phase yet), Risks
+
+- Plan: far-field voice / wake + voice commands on the home view
+- Finding: Porcupine's Android SDK supports Android 5.0+ (API 21+) and needs an AccessKey from Picovoice Console; its setup adds the INTERNET permission. Neither fetched page states free-tier or offline AccessKey terms, so its fit with 'never leave the unit' and with personal use is unconfirmed.
+- Source (1-primary): https://picovoice.ai/docs/quick-start/porcupine-android/
+- Quote:
+
+  > Android (5.0+, API 21+) ... Signup or Login to [Picovoice Console](https://console.picovoice.ai/) to get your `AccessKey`.
+
+- Note: Page undated ('© 2019-2026 Picovoice Inc.'). Repo licence Apache-2.0 per the GitHub API; binding/android/Porcupine/porcupine/build.gradle 'minSdkVersion 21'.
+
+### FUP1-43
+
+**openWakeWord as a wake-word option** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11 · affects: Voice (no phase yet)
+
+- Plan: far-field voice / wake + voice commands on the home view
+- Finding: openWakeWord's code is Apache-2.0, but its bundled pre-trained models are CC BY-NC-SA 4.0 (non-commercial). It is a Python library whose install notes cover Linux and Windows, with no Android build documented and only an unofficial C++ port. It is not a ready Android 6 option.
+- Source (1-primary): https://github.com/dscripka/openWakeWord/blob/main/README.md
+- Quote:
+
+  > All of the code in this repository is licensed under the **Apache 2.0** license. All of the included pre-trained models are licensed under the [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-nc-sa/4.0/) license
+
+- Note: Last pushed 2025-12-30. README: 'there isn't an official C++ implementation of the full openWakeWord library.'
+
+### FUP1-44
+
+**whisper.cpp as a speech-to-text option** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11 · affects: Voice (no phase yet)
+
+- Plan: far-field voice / wake + voice commands on the home view
+- Finding: whisper.cpp (MIT) ships an Android example whose app and library modules both set minSdk 26, above the unit's API 23, so the example is not a drop-in for Android 6. Whether the core library builds for API 23 was not checked.
+- Source (1-primary): https://github.com/ggml-org/whisper.cpp/blob/master/examples/whisper.android/lib/build.gradle
+- Quote:
+
+  > minSdk 26
+
+- Note: Repo last pushed 2026-12-07; examples/whisper.android/app/build.gradle also sets 'minSdk 26'.
+
+### FUP1-45
+
+**Which phase builds voice** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 11, 13 · affects: Phase 0, Phase 3, Hardware table, Designs (Remote Voice button), Decisions table
+
+- Plan: far-field voice / wake + voice commands on the home view / UI feedback, media, voice responses (p.11); Touch surface; Back, Home, Play/pause and Voice (p.13)
+- Finding: No phase or gate in the plan builds voice, yet the hardware table and the remote board's Voice button both promise it. No source can assign the phase: it is an owner decision. The evidence (FUP1-39, FUP1-40) points to a native recognizer in glass-host behind the Capability API. That shapes the Phase 0 contract (a voice-intent capability, not only a raw mic stream) even if voice ships after Phase 3.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Speech output for 'voice responses' was not researched. Upstream voice.md says 'The Mirror never speaks.'
+
+- **Verifier:** not upheld (medium confidence). Partly wrong. The plan does schedule the remote's Voice control. Its Designs table lists the phone remote board (390 x 844: Touch surface; Back, Home, Play/pause and Voice; Open Closet; volume) as built in Phase 3, and Phase 3 builds the home view and phone remote 'to their boards'. The board itself is only a mic-icon button labelled 'Voice' with no defined behaviour, and nothing says whether it uses the phone's mic or the mirror's. What no phase text or gate covers is the function behind the button. The hardware table's 'wake + voice commands on the home view' (2-mic array + CX20921) appears in no phase, and Phase 3's gate ('usable home view driven entirely from the phone') does not test voice. So Phase 3 would ship a Voice button with no defined capability. The owner still has to decide what it does, which mic it uses, and when the on-mirror recognizer ships.
+  Source: /Users/siddaksingh/Desktop/coding_projects/studio-revival/docs/build-plan.pdf
+
+  > (p.13) Phone remote | 390 x 844 | Touch surface; Back, Home, Play/pause and Voice; Open Closet; volume | Phase 3 | Pairing screen is not drawn ... (p.21) 4. Phase 3 - Home view + preloaded apps. Home view and phone remote built to their boards: home view at 60fps, remote paired, clock/weather/photos/calendar live. Gate: usable home view driven entirely from the phone.
+
+### Not found (followup-1)
+
+- Per-board PNG export from the design canvas at 1:1 native pixels (1080x1920, 390x844, 1080x1500) (looked: Canvas type SKILL.md and artifact-type/reference/make-from-this.md in artifact 9Vzyrz6cBsKgPeBhqwMqHa (only 'PNG and PDF exports' are mentioned, with no size or per-board option))
+- A '[YOUR STORE]' placeholder on any live board (looked: All six project/*.dc.html board files and project/canvas.json of the design canvas)
+- Any report of a third-party app capturing from the OV5640 above 160x120, or at a stated usable fps, on stock firmware (looked: Upstream MotionDetectionManager.java and docs/user-guide.md, architecture.md, validation.md, supported-devices.md, protocol.md (grep); lulu-mirror-software-only camera/README.md)
+- The unit's Camera2 hardware level (LEGACY or not), which decides whether GeckoView capture uses Camera1 or Camera2 (looked: Firefox capture sources (VideoCaptureDeviceInfoAndroid.java, libwebrtc Camera2Enumerator.java); upstream docs)
+- An explicit GeckoView statement that it has, or lacks, a WebView-style injected JavaScript interface (looked: GeckoView 'Interacting with Web Content' (web-extensions) doc; GeckoSession.PermissionDelegate javadoc)
+- Picovoice AccessKey terms (online validation, free or personal-use tier) (looked: Porcupine README (grep for AccessKey/offline/internet/free); Porcupine Android quick-start page)
+- A production host for weather-proxy, catalog and tryon (looked: Plan pages 7, 9 and 18; owner decision)
+- A plan phase or gate that builds voice (looked: Plan pages 11, 13 and 21)
+- The Firefox/GeckoView version from which a page-set User-Agent header is honoured in fetch (looked: MDN Glossary 'Forbidden request header' (names only Chrome's behaviour))
+- Speech output (TTS) for 'voice responses' in GeckoView or on the stock image (looked: Not researched beyond upstream docs/voice.md ('The Mirror never speaks.'))
+- Install-time memory cost of a GeckoView-based APK on this unit (looked: Upstream docs/ota-updates.md and docs/voice.md (they measure upstream's Mirror Home only))
+
+### Instructions seen in pages, not followed (followup-1)
+
+- https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa (file SKILL.md: the Design-canvas type's editing instructions addressed to an AI agent, e.g. 'THEN CHECK IT ONCE, BEFORE YOUR LAST MESSAGE: a MUST on every new canvas'; read as data, not followed)
+- https://claude.ai/artifact/9Vzyrz6cBsKgPeBhqwMqHa (file artifact-type/reference/make-from-this.md: tells the reader to add a link card to project/canvas.json 'without being asked'; not followed, nothing written)
+
+## Follow-up 2: phone remote transport, app bundling, photos and calendar, HTTPS trust, AirPlay senders (`followup-2`)
+
+45 findings; 77 tool calls.
+
+
+### FUP2-01
+
+**Phone remote: can a LAN-served PWA install (Chrome)** · pdf-claim · status `partly-confirmed` · impact `plan-changing` · plan pp. 10 · affects: Languages table (Phone remote row), Phase 3, Track A, Repository scaffold (remote/), Decisions table
+
+- Plan: Phone remote: "TypeScript PWA" / "Same skills as the UI; installs to the phone home screen"
+- Finding: Chrome's install criteria include "Be served over HTTPS", a manifest with name/short_name, 192px and 512px icons, start_url and display, plus engagement heuristics. A remote served over plain http:// from the mirror's LAN address does not meet Chrome's criteria, so Chrome will not offer to install it. On iOS 26, any site added to the Home Screen opens as a web app without a manifest (FUP2-14), so "installs to the phone home screen" holds on iPhone. The secure-context features (service workers, getUserMedia) still fail on an http LAN page on both platforms (FUP2-02, FUP2-03). Where the remote is served from decides which parts of the claim hold.
+- Source (1-primary): https://web.dev/articles/install-criteria
+- Quote:
+
+  > Be served over HTTPS." ... "icons - must include a 192px and a 512px icon
+
+- Note: The page shows no date. It does not mention service workers or iOS/Safari.
+
+- **Verifier:** upheld (medium confidence).
+  Source: https://web.dev/articles/install-criteria
+
+  > web.dev (last updated 2024-09-19), the criteria for firing beforeinstallprompt and showing the install promotion: 'Be served over HTTPS. Includes a web app manifest that includes: short_name or name icons - must include a 192px and a 512px icon start_url display - must be one of fullscreen , standalone , minimal-ui , or window-controls-overlay'. Chromium components/webapps/browser/installable/installable_evaluator.cc (main): 'if (!IsContentSecure(web_contents)) { errors.push_back(InstallableStatusCode::NOT_FROM_SECURE_ORIGIN); }' (only localhost and allowlisted origins count as secure). Apple Safari 26 release notes: 'Added support for any website to become a web app on iOS or iPadOS.' MDN Service Worker API: 'Service workers are only available in secure contexts'.
+
+### FUP2-02
+
+**Service workers, Push and Notifications need a secure context** · gap-question · status `answered` · impact `plan-detail` · plan pp. 6, 10 · affects: Phase 3, Track A, Repository scaffold (remote/)
+
+- Plan: "A small web app (PWA) the phone opens after pairing by QR."
+- Finding: MDN lists Service Workers, the Push API and the Notifications API among features available only in secure contexts. A remote served over http:// from the mirror's LAN IP therefore cannot register a service worker, so it gets no offline caching and no push.
+- Source (1-primary): https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts/features_restricted_to_secure_contexts
+- Quote:
+
+  > This reference lists the web platform features available only in secure contexts" ... "Service Workers" ... "Push API" ... "Notifications API
+
+- Note: The MDN page is undated. It does not list manifest-based installation as secure-context-gated.
+
+### FUP2-03
+
+**Phone mic for the remote's Voice button (getUserMedia)** · gap-question · status `answered` · impact `plan-changing` · plan pp. 13, 11 · affects: Phase 3, Designs (Phone remote board: Voice), Track A, Using the on-device hardware (Mics row)
+
+- Plan: Phone remote board: "Touch surface; Back, Home, Play/pause and Voice; Open Closet; volume"
+- Finding: getUserMedia works only in secure contexts. On an insecure page navigator.mediaDevices is undefined. If the remote's Voice button is meant to record the phone's mic, the remote must load over HTTPS (or localhost); a plain http:// page from the mirror's LAN address cannot use the mic. If Voice instead triggers the mirror's own mics (hardware table: "wake + voice commands on the home view"), this does not apply. The plan does not say which. Inside an iframe the camera/microphone Permissions Policy also applies.
+- Source (1-primary): https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia
+- Quote:
+
+  > getUserMedia() is a powerful feature that can only be used in secure contexts; in insecure contexts, navigator.mediaDevices is undefined, preventing access to getUserMedia().
+
+- Note: The MDN page is undated.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia
+
+  > getUserMedia() is a powerful feature that can only be used in secure contexts ; in insecure contexts, navigator.mediaDevices is undefined , preventing access to getUserMedia() . A secure context is, in short, a page loaded using HTTPS or the file:/// URL scheme, or a page loaded from localhost. ... On browsers that support managing media permissions with Permissions Policy , this error is returned if Permissions Policy is not configured to allow access to the input source(s). (Page last modified Nov 30, 2025. The plan's remote board lists 'Back, Home, Play/pause and Voice', and its mics row says 'wake + voice commands on the home view'.)
+
+### FUP2-04
+
+**Is http:// on the mirror's LAN IP a secure context?** · gap-question · status `answered` · impact `plan-detail` · plan pp. 18 · affects: Phase 3, End-to-end run and deploy flow (step 4), Capability API (local interface)
+
+- Plan: "ADB over USB first; then bind the control channel to the trusted LAN so the phone can reach it."
+- Finding: No. MDN counts a document as a secure context when it is delivered over HTTPS or from a loopback address. Potentially trustworthy origins are the https, wss and file schemes, 127.0.0.0/8, ::1/128, localhost and *.localhost. A private LAN IP over http (e.g. 192.168.x.x) matches none of these. By the same list, the glass's own UI talking to glass-host at http://127.0.0.1 or localhost is a secure context.
+- Source (1-primary): https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts
+- Quote:
+
+  > Documents are secure contexts when their resources are delivered over an HTTPS connection, or are delivered from a loopback (local) address." ... "A host value of 127.0.0.0/8 or ::1/128" ... "A host value of localhost or localhost.
+
+- Note: The page does not name private IP ranges. The LAN-IP conclusion follows from its list.
+
+### FUP2-05
+
+**ws:// from an HTTPS-hosted remote (mixed content)** · gap-question · status `answered` · impact `plan-changing` · plan pp. 6 · affects: System architecture (Control protocol), Phase 0, Phase 3, Track A, Track B
+
+- Plan: "It sends navigation and input over a Control protocol (a typed WebSocket message set) to the glass."
+- Finding: MDN says not to open a non-secure WebSocket from a page loaded over HTTPS, and that most browsers now allow only secure WebSocket connections. A remote hosted on HTTPS elsewhere therefore cannot open ws:// to the mirror's LAN address. The glass would need wss:// with a certificate the phone trusts. MDN's second sentence, read literally, also says browsers no longer support WebSockets in insecure contexts. That would affect a plain-http LAN page too, but this task did not test it against real browsers (see notFound).
+- Source (1-primary): https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API/Writing_WebSocket_client_applications
+- Quote:
+
+  > WebSockets should not be used in a mixed content environment; that is, you shouldn't open a non-secure WebSocket connection from a page loaded using HTTPS or vice versa. Most browsers now only allow secure WebSocket connections, and no longer support using them in insecure contexts.
+
+- Note: MDN's Mixed content page (https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content), also fetched, does not mention WebSockets.
+
+- **Verifier:** not upheld (high confidence). MDN is quoted correctly, but the conclusion that an HTTPS-hosted remote 'cannot open ws:// to the mirror's LAN address' no longer holds in Chrome. Chrome's Local Network Access (LNA) guide says a ws:// connection from an https:// page is exempt from mixed-content blocking when the host is a private IP literal (for example ws://192.168.1.100:8080) or a .local name. The user must first grant the local-network permission prompt. In Chromium main, kLocalNetworkAccessChecksWebSockets is FEATURE_ENABLED_BY_DEFAULT. The blink-dev Intent to Ship (Feb 19, 2026) targeted M147 on desktop and Android; which stable release first shipped it is not confirmed here. wss:// is still needed if the glass is reached by a non-.local DNS name. It is also still needed in browsers without LNA: Gecko and WebKit show 'No signal', and Chrome's intent warns these requests 'might be blocked as mixed content'. So an HTTPS-hosted remote running in iPhone Safari should still plan on wss:// with a certificate the phone trusts. On the finding's hedge: the WHATWG WebSockets Living Standard (updated 12 Nov 2026) declares '[Exposed=(Window,Worker)] interface WebSocket' with no [SecureContext], so the standard does not bar ws:// from a plain-http LAN page. MDN's 'no longer support using them in insecure contexts' has no basis in the spec.
+  Source: https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access
+
+  > `ws://` connections initiated from an `https://` page are exempted from Mixed Content blocking when the URL host is syntactically recognizable as local or loopback---specifically a private or loopback IP literal (`ws://192.168.1.100:8080`, `ws://127.0.0.1:8080`, `ws://[::1]:8080`), `localhost` (`*.localhost`), or a `.local` mDNS hostname (`ws://device.local:8080`)---and gated behind the `local-network` or `loopback-network` permission prompt. If a local endpoint is addressed via a custom non-`.local` DNS hostname, connect over `wss://`. [Chromium services/network/public/cpp/features.cc: 'BASE_FEATURE(kLocalNetworkAccessChecksWebSockets, base::FEATURE_ENABLED_BY_DEFAULT);']
+
+### FUP2-06
+
+**Chrome Local Network Access (LNA) and requests to LAN devices** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11 · affects: System architecture (Control protocol transport), Phase 0, Phase 3, Track A
+
+- Plan: Wi-Fi/BT row: "pairing, data feeds, LAN control, OTA" / "the LAN is the control plane; design for offline too"
+- Finding: Chrome's LNA permission prompt launched in Chrome 142. Only secure contexts can request the permission. Once a user grants it, fetch, subresource and subframe requests to a private IP literal, a .local name, or a fetch() with targetAddressSpace: "local" are exempt from mixed-content checks. WebSockets, WebTransport and WebRTC to the local network are "not yet gated" on LNA, so the exemption does not cover a WebSocket Control protocol. Per this post, an HTTPS-hosted remote in Chrome could reach the mirror with fetch() after the user allows it, but not with ws://. Requests from service workers need the origin to have been granted the permission already.
+- Source (1-primary): https://developer.chrome.com/blog/local-network-access
+- Quote:
+
+  > Update (2025-09-29): The Local Network Access permission prompt is launching in Chrome 142." ... "The ability to request this permission is restricted to secure contexts." ... "WebSockets (crbug.com/421156866), WebTransport (crbug.com/421216834), and WebRTC (crbug.com/421223919) connections to the local network are not yet gated on the LNA permission.
+
+- Note: Published June 9, 2025; update dated 2025-09-29. Wording checked against the post's Markdown export (https://developer.chrome.com/blog/local-network-access.md.txt). The post says LNA for WebSockets will ship "soon"; its status in Dec 2026 was not checked. Safari/iOS is not covered.
+
+### FUP2-07
+
+**Upstream: where its phone controls are served from and what ends the connection** · gap-question · status `answered` · impact `plan-detail` · plan pp. 6, 18 · affects: Phase 3, Track B (glass-host), End-to-end run and deploy flow (steps 4, 6), Sources
+
+- Plan: "lululemon-mirror-repurpose ships a full replacement home app, phone web controls, and signed OTA with rollback (Apache-2.0)."
+- Finding: In the upstream project, the HOME APK (Mirror Home) serves the phone control app and its API itself, same-origin on port 8787, with no CORS. The API is a versioned JSON API over plain HTTP. ControlServer.java extends NanoHTTPD and has no WebSocket or upgrade handling (grep). The phone's connection therefore ends in the native Android app, not in web content. The app advertises _http._tcp and _mirror-home._tcp over Android NSD.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/architecture.md
+- Quote:
+
+  > Mirror Home serves the control application and its API from the same origin on port `8787`. No CORS access is enabled. A browser pairs with the code shown on the physical display and stores its own revocable credential. Tokens are stored hashed on the Mirror.
+
+- Note: Repo pushed 2026-12-07, Apache-2.0, not archived. Also read: https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/android/mirror-home/src/main/java/dev/mirror/repurpose/ControlServer.java ("public final class ControlServer extends NanoHTTPD") and docs/protocol.md ("Mirror Home exposes a versioned JSON API over HTTP.").
+
+### FUP2-08
+
+**Upstream pairing and authentication** · gap-question · status `answered` · impact `plan-detail` · plan pp. 6, 18, 21 · affects: Phase 0 (Control protocol contract), Phase 3 (remote paired), Designs (Pairing screen is not drawn), Capability API access gating
+
+- Plan: "The phone opens the remote PWA and pairs by scanning a QR shown on the mirror." / Phase 3 "remote paired"
+- Finding: Upstream pairs with a short-lived numeric code shown on the mirror, not a QR code. The browser submits the code and gets back a random per-client bearer token. The mirror stores only the token's SHA-256 hash, and clients can be listed and revoked. A code is accepted only while it is on display, expires after ten minutes, and works once. Five wrong codes lock pairing for 30 seconds, doubling up to an hour. Only bootstrap, pairing, the board guide, static controls and loopback-only dashboard resources are public. Every state change from a LAN client needs authentication. Upstream's QR codes are only for joining or opening its Wi-Fi Direct setup network. The plan names no auth scheme for its QR pairing; this is a working pattern to borrow.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/protocol.md
+- Quote:
+
+  > Mirror Home shows a short-lived numeric pairing code" ... "Mirror Home returns a random per-client bearer token." "Only its SHA-256 hash is persisted on the Mirror." ... "Codes expire after ten minutes and are single-use." ... "Full status, health, and all state changes require authentication for LAN clients.
+
+- Note: From docs/architecture.md: "The native setup screen displays join/open QR codes once that group is ready." Repo pushed 2026-12-07.
+
+### FUP2-09
+
+**Upstream's LAN page already loses secure-context APIs** · gap-question · status `answered` · impact `plan-detail` · plan pp. 18, 10 · affects: Phase 3, Track A
+
+- Plan: "ADB over USB first; then bind the control channel to the trusted LAN so the phone can reach it."
+- Finding: Upstream's phone control page turns off browser geolocation when it is not in a secure context and tells the user it needs HTTPS or localhost. This shows in practice that a device-served http page on the LAN loses secure-context APIs.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/android/mirror-home/src/main/assets/control/app.js
+- Quote:
+
+  > if (!window.isSecureContext || !navigator.geolocation) {" ... "'Browser location needs HTTPS or localhost. Search for a place instead.'
+
+- Note: Lines ~2785 and ~2853 of app.js on main, read 2026-12-07.
+
+### FUP2-10
+
+**Upstream's control page: a manifest but no service worker** · gap-question · status `answered` · impact `plan-detail` · plan pp. 10 · affects: Phase 3, Repository scaffold (remote/)
+
+- Plan: "Same skills as the UI; installs to the phone home screen"
+- Finding: Upstream's control page links a web manifest (name "Mirror", display "standalone", one SVG icon with sizes "any"). Neither its index.html nor its app.js registers a service worker (grep). Measured against Chrome's install criteria in FUP2-01 (HTTPS, plus 192px and 512px icons), the page does not qualify for Chrome's install prompt.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/android/mirror-home/src/main/assets/control/manifest.webmanifest
+- Quote:
+
+  > "display": "standalone"," ... ""src": "/icon.svg"," ""sizes": "any",
+
+- Note: index.html links it via <link rel="manifest" href="/manifest.webmanifest">.
+
+### FUP2-11
+
+**Can a web page accept incoming connections? (Chrome Direct Sockets)** · gap-question · status `answered` · impact `plan-detail` · plan pp. 6 · affects: System architecture, Phase 0
+
+- Plan: "It sends navigation and input over a Control protocol (a typed WebSocket message set) to the glass."
+- Finding: The only web API this task found for accepting incoming TCP connections is Chrome's Direct Sockets TCPServerSocket. It is limited to Isolated Web Apps; without the direct-sockets policy its constructors reject with NotAllowedError. An ordinary page cannot act as a server through it.
+- Source (1-primary): https://developer.chrome.com/docs/iwa/direct-sockets
+- Quote:
+
+  > Therefore, it is restricted to Isolated Web Apps (IWAs)" ... "The API also supports TCPServerSocket for accepting incoming TCP connections" ... "effectively allowing your IWA to act as a local server.
+
+- Note: The page shows no date and no platform or version list for TCPServerSocket. This is Chrome-only; Gecko is covered in FUP2-12.
+
+### FUP2-12
+
+**Gecko has no socket-server API, so the Control protocol must end in native code** · gap-question · status `answered` · impact `plan-changing` · plan pp. 6, 7, 9 · affects: Phase 0, System architecture, Repository scaffold (packages/bridge, device/glass-host, native/rust), Testing and audit strategy (contract tests), CLAUDE.md
+
+- Plan: "It sends navigation and input over a Control protocol (a typed WebSocket message set) to the glass." / packages/bridge: "Capability API + Control protocol clients (typed)"
+- Finding: Mozilla's standards position on the WICG Raw Sockets API proposal is "negative", citing security and use-case concerns, so Gecko and GeckoView give web pages no way to listen for connections. The Control protocol's server end has to be native: glass-host (Kotlin) or the Rust local device agent, which is how upstream does it in Java (FUP2-07). That makes the Control protocol a contract between TypeScript (the phone remote and packages/bridge) and Kotlin or Rust. Phase 0's "contracts frozen" gate and the plan's contract tests then need a language-neutral schema and a conformance test on the native side. The scaffold lists only Control protocol clients in packages/bridge and gives the server side no home.
+- Source (1-primary): https://github.com/mozilla/standards-positions/issues/431
+- Quote:
+
+  > Raw Sockets API" (title); labels "position: negative", "concerns: security", "concerns: use cases"; comment: "Proposed Response: Harmful ... This proposal enables direct TCP and UDP access to services.
+
+- Note: Issue opened 2020-08-19, closed 2020-09-11. The proposal URL in the issue is github.com/WICG/raw-sockets. 'Gecko offers no listen API' is inferred from Mozilla's negative position, not stated as a GeckoView fact.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://github.com/mozilla/standards-positions/issues/431
+
+  > Issue #431 'Raw Sockets API' (closed), labels: 'venue: W3C CG', 'position: negative', 'concerns: venue', 'concerns: security', 'concerns: use cases', 'team: Networking'. martinthomson, 2020-09-11: '*Proposed Response: Harmful* This proposal enables direct TCP and UDP access to services. This creates a way to circumvent protections, in particular the same-origin policy'. No separate Mozilla issue for 'Direct Sockets' exists, only #799 'Isolated Web Apps' (position: negative). The plan's scaffold lists 'bridge/ # Capability API + Control protocol clients (typed)'. glass-host is 'Android HOME app: bundled engine + Capability API (Kotlin)' and native/rust is 'image pipeline, local device agent'; neither names a Control protocol server. Upstream lululemon-mirror-repurpose: 'public final class ControlServer extends NanoHTTPD' (Java; HTTP, not WebSocket).
+
+### FUP2-13
+
+**How GeckoView content talks to the host app** · gap-question · status `answered` · impact `plan-detail` · plan pp. 6 · affects: Track B (glass-host), Capability API, Phase 2
+
+- Plan: "It exposes a single local Capability API (camera frame, mic, display, storage, speaker) over a local interface."
+- Finding: GeckoView documents WebExtensions as the preferred way for the host app to talk to web content, using runtime.sendNativeMessage and runtime.connectNative. These need the geckoViewAddons permission, plus nativeMessagingFromContent for content scripts, and only privileged (e.g. built-in) extensions can have them. One documented route for glass-host to pass remote input into the home view is therefore a built-in extension using these APIs. That channel belongs in the Capability API and Control protocol design.
+- Source (1-primary): https://source.firefox.dev/docs/mobile/android/geckoview/consumer/web-extensions.html
+- Quote:
+
+  > Extensions are the preferred way to interact with Web content." ... "these APIs are only available when the geckoViewAddons permission is present in the manifest.json file of the extension." ... "These permissions are only available to privileged extensions such as built-in extensions.
+
+- Note: firefox-source-docs.mozilla.org returns 301 to source.firefox.dev. Page title: "Interacting with Web content".
+
+### FUP2-14
+
+**iOS 26 Home Screen web apps** · gap-question · status `answered` · impact `plan-detail` · plan pp. 10 · affects: Languages table (Phone remote row), Phase 3
+
+- Plan: "Same skills as the UI; installs to the phone home screen"
+- Finding: WebKit says that on iOS and iPadOS 26 every site added to the Home Screen opens as a web app by default, and no manifest is required. An http LAN page can therefore still be placed on an iPhone Home Screen as a web app. The section does not mention HTTPS, service workers or the microphone, which still follow the secure-context rules (FUP2-02, FUP2-03).
+- Source (1-primary): https://webkit.org/blog/17333/webkit-features-in-safari-26-0/
+- Quote:
+
+  > By default, every website added to the Home Screen opens as a web app." ... "Giving users a web app experience simply no longer requires a manifest file.
+
+- Note: Post dated Sep 15, 2025 (Safari 26.0).
+
+### FUP2-15
+
+**One web bundle or one per app; where the app registry lives** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 8, 9, 22, 23 · affects: Phase 0, Repository scaffold, Engineering principles, CLAUDE.md, Testing and audit strategy
+
+- Plan: "each folder in apps/ builds to a static bundle. The home view is the shell; the other apps are routes/views it mounts. They come preloaded because they ship inside the same bundle" (p.8); "Each app and service is independently buildable and deployable." / "No app imports another app" (p.9); "Lean discipline: one web bundle" (p.22); "Every new app: add a folder in apps/ and register it in the home app registry. Touch no other app." (p.23)
+- Finding: The plan describes two models. On pp.8-9 each apps/ folder builds its own static bundle and is independently buildable and deployable. On pp.8 and 22 the apps ship inside the same bundle under a "one web bundle" rule. The registry sits in the home view (apps/home), so adding an app means editing another app, which breaks "Touch no other app" and "No app imports another app". No outside source can settle this. It is an owner or architecture decision that must be made before the Phase 0 scaffold. FUP2-16 and FUP2-17 give the build mechanics only.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: The conflict comes from the PDF text itself; no fetch applies.
+
+- **Verifier:** upheld (medium confidence).
+  Source: /Users/siddaksingh/Desktop/coding_projects/studio-revival/docs/build-plan.pdf
+
+  > p.8: 'each folder in apps/ builds to a static bundle. The home view is the shell; the other apps are routes/views it mounts. They come preloaded because they ship inside the same bundle, not downloaded at runtime. New apps are added by dropping a folder in apps/ and registering it with the home view's app registry: no edits to other apps.' p.9: 'Each app and service is independently buildable and deployable. ... No app imports another app; shared code only flows through packages/ .' p.22: 'Lean discipline: one web bundle'. p.23: 'Every new app: add a folder in apps/ and register it in the home app registry. Touch no other app.'
+
+### FUP2-16
+
+**Vite multi-page builds** · gap-question · status `answered` · impact `plan-detail` · plan pp. 8, 18 · affects: Phase 0, Repository scaffold, End-to-end run and deploy flow (pnpm build)
+
+- Plan: "pnpm build produces the static web bundle" / "each folder in apps/ builds to a static bundle"
+- Finding: A single Vite build can emit several apps as separate HTML entry points, and each is reachable at its own path during dev. That supports one build that contains per-app pages. It does not by itself make each app independently deployable. The current docs refer to rolldownOptions.input. The sample on the main branch puts input at the top level of defineConfig, so check the docs for whatever Vite version gets pinned.
+- Source (1-primary): https://github.com/vitejs/vite/blob/main/docs/guide/build.md
+- Quote:
+
+  > During build, all you need to do is to specify multiple `.html` files as entry points" ... "Note that for HTML files, Vite ignores the name given to the entry in the `rolldownOptions.input` object and instead respects the resolved id of the file when generating the HTML asset in the dist folder.
+
+- Note: Vite v8.4.1 was released 2026-12-02 (GitHub releases). Docs read from the main branch; the vite.dev page header showed v8.4.1.
+
+### FUP2-17
+
+**pnpm workspace: protocol** · gap-question · status `answered` · impact `plan-detail` · plan pp. 6, 9 · affects: Phase 0, Repository scaffold, CLAUDE.md (Conventions)
+
+- Plan: "Apps compose shared packages; they never import each other." / "shared code only flows through packages/"
+- Finding: If the registry or the app entry points move into a shared package, workspace: dependencies resolve only to local workspace packages, never to the npm registry. The workspace needs a pnpm-workspace.yaml at its root. When a package is packed or published, workspace: specifiers are replaced with real versions.
+- Source (1-primary): https://pnpm.io/workspaces
+- Quote:
+
+  > When this protocol is used, pnpm will refuse to resolve to anything other than a local workspace package." ... "A workspace must have a pnpm-workspace.yaml file in its root.
+
+- Note: The page is undated.
+
+### FUP2-18
+
+**Data sources for the photos and calendar apps** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 1, 14, 21 · affects: Phase 3 gate, Track D, Decisions table, Repository scaffold (services/)
+
+- Plan: "Preloaded apps ship inside the home bundle so they appear on boot: clock, weather, photos, calendar." / Phase 3: "clock/weather/photos/calendar live. Gate: usable home view driven entirely from the phone."
+- Finding: The plan names a source only for weather (NWS through weather-proxy). It names none for photos or calendar, yet Phase 3's gate needs both live. This is an owner decision. FUP2-20 to FUP2-28 give each candidate source's access rules.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Owner decision.
+
+- **Verifier:** upheld (high confidence).
+  Source: /Users/siddaksingh/Desktop/coding_projects/studio-revival/docs/build-plan.pdf
+
+  > 'Preloaded apps ship inside the home bundle so they appear on boot: clock, weather, photos, calendar. ... For weather, use the US National Weather Service API (api.weather.gov) ... behind our weather-proxy service'. The scaffold's services/ lists only 'catalog/', 'tryon/', 'weather-proxy/ # caches + normalizes NWS'. Phase 3: 'clock/weather/photos/calendar live. Gate: usable home view driven entirely from the phone.' A full-text search of the PDF finds no data source for photos or calendar (no Google, iCloud, CalDAV or ICS).
+
+### FUP2-19
+
+**What the 'photos' app does: camera capture or gallery** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 11, 12, 14 · affects: Phase 3, Using the on-device hardware (Camera row), Designs (Home view board)
+
+- Plan: Camera row: "Closet live overlay, photos app"
+- Finding: The hardware table ties the photos app to the camera, which implies taking pictures. Upstream's 'photos' is a gallery of uploaded images (FUP2-28). The plan does not say which this app is. The home board's icon labels could not be checked in this task. This is an owner decision, and it decides whether Phase 3 needs the camera capability that Phase 4 otherwise brings in.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Owner decision. The board was not accessible in this task.
+
+- **Verifier:** upheld (medium confidence).
+  Source: /Users/siddaksingh/Desktop/coding_projects/studio-revival/docs/build-plan.pdf
+
+  > Hardware table (columns Hardware / What it is / How we use it / Watch-outs): 'Camera (OV5640, 5MP fisheye) | the "mirror sees you" input | Closet live overlay, photos app'. Phase 4: 'a live camera view'. docs/design/ in the repo is empty; the plan says the boards 'live on the Studio Mirror design canvas'. Upstream TimStewartJ/lululemon-mirror-repurpose docs/user-guide.md: 'Photos live here too: place one or more Photo widgets, up to a full-bleed frame that rotates through the library.'
+
+### FUP2-20
+
+**Google sign-in on a no-touch device: which scopes the device flow allows** · gap-question · status `answered` · impact `plan-changing` · plan pp. 14, 21 · affects: Phase 3, Track D, Decisions table
+
+- Plan: Preloaded "calendar" app
+- Finding: Google's OAuth flow for TVs and limited-input devices, the sign-in route for a device with no touchscreen or keyboard, allows only OpenID Connect (email, openid, profile), Drive (drive.appdata, drive.file) and YouTube (youtube, youtube.readonly) scopes. Neither Calendar nor Photos Library scopes are on the list. The glass cannot sign in to Google Calendar by itself through this flow; it would need a different flow or a non-OAuth feed (FUP2-25).
+- Source (1-primary): https://developers.google.com/identity/protocols/oauth2/limited-input-device
+- Quote:
+
+  > The OAuth 2.0 flow for devices is supported only for the following scopes:" [lists] "email", "openid", "profile"; "https://www.googleapis.com/auth/drive.appdata", "https://www.googleapis.com/auth/drive.file"; "https://www.googleapis.com/auth/youtube", "https://www.googleapis.com/auth/youtube.readonly"
+
+- Note: The page is undated. The Photos Ambient API (FUP2-23) says it uses this same device flow with its own scope, which is not on this list, so the list may not cover every API.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://developers.google.com/identity/protocols/oauth2/limited-input-device
+
+  > Allowed scopes The OAuth 2.0 flow for devices is supported only for the following scopes: OpenID Connect , Google Sign-In email openid profile Drive API https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file YouTube API https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.readonly (page last updated 2026-11-19)
+
+### FUP2-21
+
+**Google Photos Library API narrowed in 2025** · gap-question · status `answered` · impact `plan-changing` · plan pp. 14, 21 · affects: Phase 3, Track D
+
+- Plan: Preloaded "photos" app
+- Finding: Since March 31, 2025, the Library API's photoslibrary.readonly, photoslibrary.sharing and photoslibrary scopes are gone. Apps can now list, search and retrieve only media the app itself created. Google tells photo-picking integrations to move to the Picker API. A slideshow of the user's whole Google Photos library through the Library API is no longer possible.
+- Source (1-primary): https://developers.google.com/photos/support/updates
+- Quote:
+
+  > The `photoslibrary.readonly`, `photoslibrary.sharing`, and `photoslibrary` scopes will be removed." ... "These changes will take effect March 31, 2025." ... "You can now only list, search, and retrieve albums and media items that were created by your app.
+
+- Note: Effective date March 31, 2025.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://developers.google.com/photos/support/updates
+
+  > the following scopes will be removed from the Library API after March 31, 2025: photoslibrary.readonly photoslibrary.sharing photoslibrary ... These changes will take effect March 31, 2025. ... What's changing: You can now only list, search, and retrieve albums and media items that were created by your app. What you can do: If your app needs users to select photos or albums from their entire library, use the new Google Photos Picker API (page last updated 2026-12-04)
+
+### FUP2-22
+
+**Google Photos Picker API on limited-input devices** · gap-question · status `answered` · impact `plan-detail` · plan pp. 14, 21 · affects: Phase 3, Track D
+
+- Plan: Preloaded "photos" app
+- Finding: For kiosks, tablets and smart TVs, Google's Picker guidance is to show the pickerUri as both a QR code and a URL. The user scans it, opens Google Photos and selects items there. The app receives only the items the user selects, not the whole library.
+- Source (1-primary): https://developers.google.com/photos/picker/guides/picking-experience
+- Quote:
+
+  > For devices with limited input capabilities (e.g., kiosks, tablets, smart TVs)," ... "Display the `pickerUri` as both a QR code and a URL." ... "Scan this code to open Google Photos and select your items.
+
+- Note: Neither picker page read (this one and get-started-picker) gives the Picker scope name or how long access to picked items lasts.
+
+### FUP2-23
+
+**Google Photos Ambient API (slideshows for TVs and photo frames)** · gap-question · status `answered` · impact `plan-detail` · plan pp. 14, 21 · affects: Phase 3, Track D
+
+- Plan: Preloaded "photos" app
+- Finding: Google's Photos Ambient API builds slideshows for smart TVs and photo frames. It uses the TV and limited-input device flow with the scope photosambient.mediaitems and needs a "TVs and Limited Input devices" OAuth client. Google must review the app before a public launch. The pages do not say whether an unpublished, owner-only app may use it.
+- Source (1-primary): https://developers.google.com/photos/ambient/guides/configure-your-app
+- Quote:
+
+  > Before you can launch a public application that accesses the Ambient API, your app must be reviewed by Google." ... "https://www.googleapis.com/auth/photosambient.mediaitems" ... "TVs and Limited Input devices
+
+- Note: From https://developers.google.com/photos/ambient/guides/about: "create slideshow experiences that integrate with Google Photos on ambient devices like smart TVs and photo frames". Pages undated.
+
+### FUP2-24
+
+**Google OAuth apps in 'Testing' status: 7-day refresh tokens** · gap-question · status `answered` · impact `plan-detail` · plan pp. 21 · affects: Phase 3, Track D, Engineering principles (No secrets in the repo)
+
+- Plan: Phase 3: "clock/weather/photos/calendar live"
+- Finding: Google gives refresh tokens that expire in 7 days to projects with an external user type in "Testing" status, unless they ask only for name, email and profile scopes. An owner-only project left in Testing would need the owner to sign in again every week to keep Calendar or Photos access, which works against unattended live data.
+- Source (1-primary): https://developers.google.com/identity/protocols/oauth2
+- Quote:
+
+  > A Google Cloud Platform project with an OAuth consent screen configured for an external user type and a publishing status of "Testing" is issued a refresh token expiring in 7 days, unless the only OAuth scopes requested are a subset of name, email address, and user profile
+
+- Note: The page is undated.
+
+### FUP2-25
+
+**Google Calendar secret iCal address (no OAuth)** · gap-question · status `answered` · impact `plan-detail` · plan pp. 14, 21 · affects: Phase 3, Track D, Engineering principles (No secrets in the repo)
+
+- Plan: Preloaded "calendar" app
+- Finding: Every Google Calendar has a "Secret address in iCal format" that other apps can read without OAuth. Google says only the owner should know it and that it can be reset. Because it is a secret, the "no secrets in the repo" rule means it must be stored outside version control.
+- Source (1-primary): https://support.google.com/calendar/answer/37648
+- Quote:
+
+  > In the "Secret address in iCal format" section, copy the link." ... "The secret address lets you view your calendar in other applications, like Outlook or Apple Calendar." ... "Only you should know the secret address for your calendar." ... "If you accidentally share your calendar's secret address, click Reset to create a new address.
+
+- Note: The page is undated.
+
+### FUP2-26
+
+**iCloud public calendar link** · gap-question · status `answered` · impact `plan-detail` · plan pp. 14, 21 · affects: Phase 3, Track D
+
+- Plan: Preloaded "calendar" app
+- Finding: An iCloud calendar can be made public from Calendar on iCloud.com by turning on Public Calendar and then emailing or copying the link. People viewing it do not need to be iCloud users. The page does not give the link format (webcal or ICS) and does not say whether public calendars are read-only.
+- Source (1-primary): https://support.apple.com/guide/icloud/share-calendars-mm6b1a9479/icloud
+- Quote:
+
+  > When you share a calendar publicly, your invitees automatically receive an email that includes the calendar URL." ... "An invitee doesn't need to be an iCloud user to accept an invitation to view a shared public calendar.
+
+- Note: Page title: "Share a calendar on iCloud.com". No date shown. Apple CalDAV documentation was not found (see notFound).
+
+### FUP2-27
+
+**iCloud Photos: Shared Album public web link** · gap-question · status `answered` · impact `plan-detail` · plan pp. 14, 21 · affects: Phase 3, Track D
+
+- Plan: Preloaded "photos" app
+- Finding: The pages read document no iCloud Photos API. The web route the owner controls is a Shared Album with Public Website turned on (iOS 26), or on iOS 27 an album shared by link. A mirror app would have to read that public web page, which Apple does not document as an API.
+- Source (1-primary): https://support.apple.com/en-us/108314
+- Quote:
+
+  > Turn on Public Website. Your photos publish to a website that anyone can see in an up-to-date web browser.
+
+- Note: Published Oct 06, 2026. For iOS 27 the page says: "Tap Sharing Options to choose whether to invite and approve participants, or share the album with a link."
+
+### FUP2-28
+
+**Upstream photos: a local library uploaded from the phone** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11, 14 · affects: Phase 3, Track D, Capability API (storage)
+
+- Plan: Preloaded "photos" app; camera row "photos app"
+- Finding: Upstream's photos feature is a library stored on the mirror. Paired phones and browsers upload to it: JPEG, PNG, WebP and GIF up to 20 MB each, 250 MB in total. Photo bytes are served only on the mirror's loopback interface, and remote list, upload and delete calls need an authenticated request. This source needs no cloud account or third-party OAuth.
+- Source (1-primary): https://github.com/TimStewartJ/lululemon-mirror-repurpose/blob/main/docs/user-guide.md
+- Quote:
+
+  > The photo library accepts JPEG, PNG, WebP, and GIF images up to 20 MB each, with a 250 MB total library limit. Photo bytes are served only to the Mirror's loopback interface; remote browsers can list, upload, and delete them only with an authenticated API request.
+
+- Note: protocol.md lists GET/PUT/DELETE /api/v1/photos/{name}. Repo pushed 2026-12-07.
+
+### FUP2-29
+
+**Android before 7.1.1 does not trust Let's Encrypt's ISRG Root X1** · gap-question · status `answered` · impact `plan-changing` · plan pp. 5, 11, 18 · affects: The Android-6 WebView problem (option 2), Phase 2, Phase 6 (OTA), Track B, Track D, Risks
+
+- Plan: Wi-Fi/BT row: "pairing, data feeds, LAN control, OTA"; option 2: "Sideload an updated WebView provider APK onto the device ( com.android.webview ) so the system WebView is current."
+- Finding: Let's Encrypt says Android versions before 7.1.1 do not trust ISRG Root X1. A 3-year cross-sign from IdenTrust's DST Root CA X3 kept those devices working, and it was due to expire in early 2024. Android does not enforce expiry on trust anchors. Android 6.0.1 is in this group.
+- Source (1-primary): https://letsencrypt.org/2020/12/21/extending-android-compatibility/
+- Quote:
+
+  > users of Android operating systems prior to 7.1.1, whose devices don't trust our ISRG Root X1" ... "IdenTrust has agreed to issue a 3-year cross-sign for our ISRG Root X1 from their DST Root CA X3." ... "Android intentionally does not enforce the expiration dates of certificates used as trust anchors." ... "This new cross-sign will expire in early 2024.
+
+- Note: Post dated December 21, 2020. A May 13, 2021 update at the top says some details are outdated; see FUP2-30 for the final dates.
+
+- **Verifier:** not upheld (high confidence). The core holds. Let's Encrypt says Android before 7.1.1 does not trust ISRG Root X1. The 3-year cross-sign from DST Root CA X3 kept those devices working because Android does not enforce expiry on trust anchors. Android 6.0.1 is in that group. The expiry detail is out of date: 'early 2024' was the 2020 estimate. Let's Encrypt's 2023 post says the cross-sign expired on September 30, 2024, and that it stopped serving the cross-sign by default on February 8, 2024. Its certificates page now marks the DST Root CA X3 cross-sign of ISRG Root X1 as retired, so that workaround no longer exists for Android 6.0.1.
+  Source: https://letsencrypt.org/2023/07/10/cross-sign-expiration/
+
+  > On September 30th, 2024, that cross-sign too will expire. ... On Thursday, Feb 8th, 2024 , we stopped providing the cross-sign by default in requests made to our /acme/certificate API endpoint. [letsencrypt.org/certificates: 'Certificate details (cross-signed by DST Root CA X3): crt.sh , der , pem , txt (retired)'; 2020 post: 'This new cross-sign will expire in early 2024.']
+
+### FUP2-30
+
+**Let's Encrypt cross-sign ended in 2024; Firefox Mobile has its own trust store** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11, 18 · affects: The Android-6 WebView problem, Phase 6 (OTA), Track B, Risks
+
+- Plan: "Ship new versions through the OTA supervisor" / Wi-Fi row "OTA"
+- Finding: Let's Encrypt stopped serving the cross-signed chain by default on Feb 8, 2024, and the cross-sign expired on September 30, 2024. Users of Android 7.0 or earlier may need to act. Let's Encrypt recommends Firefox Mobile because it uses its own trust store instead of Android's and therefore trusts ISRG Root X1.
+- Source (1-primary): https://letsencrypt.org/2023/07/10/cross-sign-expiration/
+- Quote:
+
+  > On Thursday, Feb 8th, 2024, we stopped providing the cross-sign by default in requests made to our /acme/certificate API endpoint." ... "On September 30th, 2024, that cross-sign too will expire." ... "If you use Android 7.0 or earlier, you may need to take action to ensure you can still access websites secured by Let's Encrypt certificates. We recommend installing and using Firefox Mobile, which uses its own trust store instead of the Android OS trust store, and therefore trusts ISRG Root X1.
+
+- Note: Post dated July 10, 2023, by Aaron Gable. Text taken from the page HTML; stray spaces left by tags were removed.
+
+### FUP2-31
+
+**api.weather.gov's live certificate chain ends at ISRG Root X1** · gap-question · status `answered` · impact `plan-changing` · plan pp. 14, 11 · affects: Home view and preloaded apps (weather), Track D (weather-proxy hosting and certificate), Phase 3, Phase 6 (OTA), Risks
+
+- Plan: "For weather, use the US National Weather Service API (api.weather.gov) ... behind our weather-proxy service"
+- Finding: On 2026-12-07, api.weather.gov served a Let's Encrypt chain: the weather.gov leaf is issued by Let's Encrypt YR1, YR1 by ISRG Root YR, and ISRG Root YR is cross-signed by ISRG Root X1. No DST cross-sign is served. A client that uses Android 6.0.1's platform store therefore has no trusted root for this chain (FUP2-29, FUP2-30), unless the unit's store was updated. Direct HTTPS to NWS from glass-host (Kotlin) or from the system WebView would fail. A weather-proxy that fetches NWS on a server is unaffected, but the proxy's own certificate decides what the glass must trust. The OTA host's certificate faces the same issue.
+- Source (1-primary): https://api.weather.gov
+- Quote:
+
+  > 0 s:CN=weather.gov / i:C=US, O=Let's Encrypt, CN=YR1" ... "1 s:C=US, O=Let's Encrypt, CN=YR1 / i:C=US, O=ISRG, CN=Root YR" ... "2 s:C=US, O=ISRG, CN=Root YR / i:C=US, O=Internet Security Research Group, CN=ISRG Root X1
+
+- Note: Observed directly with openssl s_client -showcerts on 2026-12-07. Leaf valid to Feb 16, 2027. Check the unit's own CA store in Phase 1.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://api.weather.gov
+
+  > openssl s_client -connect api.weather.gov:443 -showcerts, run 2026-12-08 04:30 UTC: '0 s:CN=weather.gov i:C=US, O=Let's Encrypt, CN=YR1 (NotBefore: Nov 18 10:14:19 2026 GMT; NotAfter: Feb 16 10:14:18 2027 GMT) / 1 s:C=US, O=Let's Encrypt, CN=YR1 i:C=US, O=ISRG, CN=Root YR / 2 s:C=US, O=ISRG, CN=Root YR i:C=US, O=Internet Security Research Group, CN=ISRG Root X1'. No DST cert is served. letsencrypt.org/certificates: 'ISRG Root YR ... Certificate details (cross-signed by ISRG Root X1)'.
+
+### FUP2-32
+
+**Network Security Config starts at Android 7.0** · gap-question · status `answered` · impact `plan-detail` · plan pp. 10, 18 · affects: Track B (glass-host), Phase 6 (OTA), CLAUDE.md
+
+- Plan: "Ship new versions through the OTA supervisor"; glass-host "Kotlin"
+- Finding: The declarative Network Security Config arrived in Android 7.0. The page contrasts it with the older programmatic route (X509TrustManager). On API 23, glass-host would have to add any extra trust anchor (such as ISRG Root X1) for its own HTTPS calls, including OTA downloads, through code rather than network_security_config.
+- Source (1-primary): https://developer.android.com/about/versions/nougat/android-7.0
+- Quote:
+
+  > In Android 7.0, apps can customize the behavior of their secure (HTTPS, TLS) connections safely, without any code modification, by using the declarative Network Security Config instead of using the conventional error-prone programmatic APIs (e.g. X509TrustManager).
+
+- Note: The page is undated (Android 7.0 Nougat developer overview).
+
+### FUP2-33
+
+**Default trust for apps targeting API 23 includes user-added CAs** · gap-question · status `answered` · impact `plan-detail` · plan pp. 6 · affects: Track B, Phase 1
+
+- Plan: "the unit keeps its original signed bootloader and firmware"
+- Finding: By default every app trusts the pre-installed system CAs, and apps targeting Android 6.0 (API 23) or lower also trust user-added CAs.
+- Source (1-primary): https://developer.android.com/privacy-and-security/security-config
+- Quote:
+
+  > By default, secure connections (using protocols like TLS and HTTPS) from all apps trust the pre-installed system CAs, and apps targeting Android 6.0 (API level 23) and lower also trust the user-added CA store by default.
+
+- Note: How to install a user CA on a unit with no touchscreen was not researched.
+
+### FUP2-34
+
+**The system WebView checks certificates with Android's verifier** · pdf-claim · status `partly-confirmed` · impact `plan-changing` · plan pp. 5 · affects: The Android-6 WebView problem (option 2), Decisions table (How the UI runs), Risks
+
+- Plan: Option 2: "Sideload an updated WebView provider APK onto the device ( com.android.webview ) so the system WebView is current. Lighter, but the engine then lives on the device rather than in our app."
+- Finding: Chrome's security team stated that WebView uses Android's certificate verifier, not Chrome's, and had no plans to change that. An updated, sideloaded WebView would therefore still check certificates against Android 6.0.1's store and reject chains that end only at ISRG Root X1, such as api.weather.gov's (FUP2-31). GeckoView (option 1) has its own verifier (FUP2-35). Updating WebView makes the engine current, but not its trust store, so option 2 is a weaker fallback than the plan implies for any Let's Encrypt-secured endpoint.
+- Source (1-primary): https://groups.google.com/a/chromium.org/g/chrome-secure-web-and-net/c/wsDlpdskAAk
+- Quote:
+
+  > Webview does not rely on the Chrome Certificate Verifier (it relies on Android's)" ... "no plans at this time to change WebView certificate verifier to instead rely on the Chrome Certificate Verifier
+
+- Note: Posts by Ryan Dickson on Sep 11, 2024 ("on behalf of the Chrome Secure Web and Network Team") and Sep 18, 2024. NVISO (July 22, 2026, tier 2, https://blog.nviso.eu/2026/07/22/intercepting-android-webview-traffic-under-new-certificate-validity-requirement-by-chromium/) quotes a Chromium code comment: "Defaults to using Chrome Root Store, though we have to keep this option in here to allow WebView to turn this option off." That fits, but no 2026 primary source states WebView's current default.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://groups.google.com/a/chromium.org/g/chrome-secure-web-and-net/c/wsDlpdskAAk
+
+  > Ryan Dickson (Google, Chrome Secure Web and Network), Sep 11, 2024: 'Webview does not rely on the Chrome Certificate Verifier (it relies on Android's)'; Sep 18, 2024: 'there are no plans at this time to change WebView certificate verifier'. The 2026 Chromium code quoted by NVISO (blog.nviso.eu, 2026-07-22) still says: 'Defaults to using Chrome Root Store, though we have to keep this option in here to allow WebView to turn this option off.'
+
+### FUP2-35
+
+**GeckoView keeps its own certificate roots** · gap-question · status `answered` · impact `plan-detail` · plan pp. 5 · affects: The Android-6 WebView problem (option 1), Phase 2 gate, Risks
+
+- Plan: "GeckoView (Mozilla): a self-contained, standards-compliant web engine you bundle with your app"
+- Finding: GeckoView has an opt-in 'Enterprise Roots' setting. When enabled, it fetches third-party roots from Android's CA store and uses them internally. That an opt-in is needed implies GeckoView checks certificates against its own roots by default, not Android's. Let's Encrypt says Firefox Mobile uses its own store and trusts ISRG Root X1 (FUP2-30). No GeckoView page read here says its bundled roots include ISRG Root X1. A quick check: load a Let's Encrypt-secured URL such as api.weather.gov in the Phase 2 placeholder.
+- Source (1-primary): https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/GeckoRuntimeSettings.Builder.html
+- Quote:
+
+  > Enable the Enterprise Roots feature." ... "When Enabled, GeckoView will fetch the third-party root certificates added to the Android OS CA store" ... "will use them internally.
+
+- Note: The javadoc gives no default value for this setting.
+
+### FUP2-36
+
+**Vision Pro view mirroring: Apple's allowed targets** · gap-question · status `answered` · impact `plan-detail` · plan pp. 2, 16 · affects: AirPlay route, Decisions table (Apple device for the AirPlay test)
+
+- Plan: Apple device for the AirPlay test: "iPhone, iPad or Vision Pro; each lands differently on the panel"
+- Finding: Apple lists the Vision Pro mirroring targets as an iPhone (iOS 17.2+), an iPad (iPadOS 17.2+), a supported Mac (Monterey+), an Apple TV 4K (2nd generation+) or "an AirPlay-compatible smart TV", at up to 1080p, on the same Wi-Fi network. So non-Apple AirPlay receivers are allowed in principle. Apple says nothing about unofficial receivers and gives no aspect ratio.
+- Source (1-primary): https://support.apple.com/en-us/119944
+- Quote:
+
+  > an iPhone with iOS 17.2 or later, an iPad with iPadOS 17.2 or later, a supported Mac with macOS Monterey or later, an Apple TV 4K (2nd generation or later), or an AirPlay-compatible smart TV" ... "Mirroring shares your view in up to 1080p resolution to your AirPlay-enabled device.
+
+- Note: Published Sep 18, 2026.
+
+### FUP2-37
+
+**A Vision Pro client mirroring to UxPlay (Nov 2026 report)** · gap-question · status `answered` · impact `plan-detail` · plan pp. 18 · affects: AirPlay route (gate check 2), Decisions table (Apple device for the AirPlay test)
+
+- Plan: Gate check: "The mirror appears in the Apple device's screen-mirroring list."
+- Finding: A UxPlay issue opened 2026-11-26 logs an Apple Vision Pro client (AirPlay/1015.8.1, model RealityDevice14,1) connecting to UxPlay v1.73.6 on Linux and starting mirroring. The bug reported: after the client drops, reconnecting with fixed ports (-p) fails until UxPlay is restarted. So visionOS view mirroring does list and connect to a UxPlay receiver. Whether the UxPlay-based Android forks do the same is untested.
+- Source (2-independent-technical): https://github.com/FDH2/UxPlay/issues/647
+- Quote:
+
+  > client Apple Vision Pro (AirPlay/1015.8.1)" ... "connection request from … (RealityDevice14,1) …" "raop_rtp_mirror starting mirroring" "*** ERROR: raop_rtp_mirror initializing socket failed
+
+- Note: Open issue. A user's bug report with logs on the project's tracker, not a maintainer statement. The visionOS version is not stated.
+
+### FUP2-38
+
+**iOS/iPadOS 27 with UxPlay (maintainer)** · gap-question · status `answered` · impact `plan-detail` · plan pp. 24 · affects: AirPlay route, Risks
+
+- Plan: "AirPlay receivers are unofficial implementations, so an Apple update can break them."
+- Finding: UxPlay's maintainer reported that an iPadOS 27 public beta 5 client "seems to work fine" (Aug 29, 2026), and merged a fix for an iOS 26/27 change in how mirroring ends (issue #540, commit 546820c). The latest UxPlay release is v1.73.7 (2026-09-04).
+- Source (1-primary): https://github.com/FDH2/UxPlay/issues/535
+- Quote:
+
+  > UxPlay with iPadOS  27 public beta 5  (build 24A5424a)    client seems to work fine.   have not noticed any issues yet
+
+- Note: UxPlay repo: GPL-3.0, pushed 2026-11-28. Issue #535 (an iOS 27 beta client that never opened the data connection) is still open; on 2026-09-16 the maintainer called it "(probably?) fixed" and asked for confirmation. All tests were on betas; nothing covers release iOS 27.x on the Android forks.
+
+### FUP2-39
+
+**iOS 27 sender sent HEVC until UxPlay enabled -h265** · gap-question · status `answered` · impact `plan-detail` · plan pp. 17, 18 · affects: AirPlay route (gate check 4), Receiver candidates, Risks
+
+- Plan: "so cap the receiver at 1080p and 30 fps first" / gate: "Motion stays smooth at 1080p and 30 fps on the Snapdragon 410E."
+- Finding: A user's iPhone 15 Pro on iOS 27 beta at first failed to mirror to UxPlay with a non-H.264 video error, because UxPlay did not advertise multi-codec support. Starting UxPlay with -h265 fixed it, and the phone then mirrored in HEVC. The maintainer replied that -h265 should probably become the default. Recent iOS senders can therefore send HEVC, so a receiver on the 410E must either decode HEVC or keep the stream H.264 (see FUP2-40).
+- Source (2-independent-technical): https://github.com/FDH2/UxPlay/issues/535
+- Quote:
+
+  > raop_rtp_mirror: received type 0x01 packet with no payload" "this indicates non-h264 video but Airplay features bit 42 (SupportsScreenMultiCodec) is not set" ... "Starting UxPlay with `-h265` fixed that behavior on this client; the client mirrors in HEVC." ... "Its probably time to make -h265 on by default
+
+- Note: User comment 2026-08-01 (with logs); maintainer reply 2026-08-29.
+
+### FUP2-40
+
+**Apple senders switch to HEVC above 1080p (android-airplay-server maintainer)** · gap-question · status `answered` · impact `plan-detail` · plan pp. 17 · affects: AirPlay route, Receiver candidates
+
+- Plan: "so cap the receiver at 1080p and 30 fps first"
+- Finding: The android-airplay-server maintainer says Apple senders tend to switch to HEVC only when the receiver asks for more than 1080p, and that leaving the HEVC setting on Auto should be fine. This fits the plan's step of capping the receiver at 1080p. "Tend to" is not a guarantee; FUP2-39 shows an exception with UxPlay.
+- Source (1-primary): https://github.com/jqssun/android-airplay-server/issues/51
+- Quote:
+
+  > Its also worth noting Apple senders tend to only switch to HEVC when the receiver asks for more than 1080p, so you should also be fine by keeping the HEVC toggle at "Auto".
+
+- Note: Maintainer comment 2026-10-19 (issue closed).
+
+### FUP2-41
+
+**PDF claim: an Apple update can break AirPlay receivers** · pdf-claim · status `confirmed` · impact `none` · plan pp. 24 · affects: Risks, Sources
+
+- Plan: "AirPlay receivers are unofficial implementations, so an Apple update can break them."
+- Finding: UxPlay's README says there is no guarantee future iOS releases will keep supporting the "Legacy Protocol" it relies on. Issue #540 shows iOS 26/27 changed how a mirroring session ends, which needed a receiver fix (FUP2-38).
+- Source (1-primary): https://github.com/FDH2/UxPlay/blob/master/README.md
+- Quote:
+
+  > UxPlay supports Apple's AirPlay2 protocol using "Legacy Protocol", but some features are missing." ... "While there is no guarantee that future iOS releases will keep supporting "Legacy Protocol", iOS 17 continues support.
+
+- Note: The README sentence still names iOS 17. From issue #540 (closed 2026-08-29): "iOS 26/27 sends the final TEARDOWN without a preceding type-110".
+
+### FUP2-42
+
+**The two Android 6.0 receiver forks have no issue trackers** · gap-question · status `answered` · impact `plan-detail` · plan pp. 17 · affects: Receiver candidates, AirPlay test, Risks
+
+- Plan: "The two forks that declare Android 6.0 are the first to try."
+- Finding: GitHub shows issues turned off on both forks the plan tries first: eoleedi/android-airplay-server (last push 2026-11-29) and Jheenz/airplay-tv-receiver (last push 2026-10-28). There is no public place to look for iOS, iPadOS or visionOS 26-27 reports on them. Only the upstream jqssun tracker exists, and that receiver needs Android 7.0+.
+- Source (1-primary): https://api.github.com/repos/eoleedi/android-airplay-server
+- Quote:
+
+  > "fork":true,"has_issues":false
+
+- Note: Same fields for https://api.github.com/repos/Jheenz/airplay-tv-receiver (fork true, has_issues false). Both GPL-3.0, not archived.
+
+### FUP2-43
+
+**android-airplay-server: supported senders and codecs** · gap-question · status `answered` · impact `plan-detail` · plan pp. 17 · affects: Receiver candidates, AirPlay route
+
+- Plan: android-airplay-server: "Open source, GPL-3.0, built on UxPlay"; "7.0+"
+- Finding: The upstream Android receiver says it works with iOS/iPadOS and macOS senders and other implementations, needs Android 7.0+, and decodes H.264 and H.265. Its README does not mention visionOS. A search of its tracker found no iOS 26/27 or visionOS compatibility reports.
+- Source (1-primary): https://github.com/jqssun/android-airplay-server
+- Quote:
+
+  > works with iOS/iPadOS, macOS devices as well as other sender implementations" ... "Android 7.0+, including Android TV" ... "Screen mirroring with H.264 and H.265 (HEVC) video decoding
+
+- Note: Repo pushed 2026-10-19, GPL-3.0, 56 open issues.
+
+### FUP2-44
+
+**iPad screen sizes, for the iPad landing figure** · gap-question · status `answered` · impact `plan-detail` · plan pp. 2, 16 · affects: Decisions table (Apple device for the AirPlay test), AirPlay route (What each source puts on the panel), Designs (no iPad board)
+
+- Plan: "883 x 1920 px strip, for an iPhone 17 screen of 1206 x 2622 px" / "iPhone, iPad or Vision Pro; each lands differently on the panel"
+- Finding: Apple's iPad comparison page lists displays of 2752-by-2064, 2420-by-1668, 2732-by-2048, 2360-by-1640 and 2316-by-1512 among its first columns. All are much less elongated than the iPhone 17's 2622 x 1206 used in the plan, so the iPhone strip figure does not carry over to an iPad. No iPad landing figure can be given until the owner names a model. The page text is a flattened table, so which resolution belongs to which model was not verified.
+- Source (1-primary): https://www.apple.com/ipad/compare/
+- Quote:
+
+  > 2752-by-2064 resolution at 264 ppi" ... "2420-by-1668 resolution at 264 ppi" ... "2732‑by‑2048 resolution at 264 ppi" ... "2360‑by‑1640 resolution at 264 ppi" ... "2316‑by‑1512 resolution at 326 ppi
+
+- Note: Page read 2026-12-07. Later columns list older models, e.g. 2388-by-1668 and 2048-by-1536.
+
+### FUP2-45
+
+**The sender sizes its stream to the receiver's advertised screen** · gap-question · status `answered` · impact `plan-detail` · plan pp. 24 · affects: AirPlay route, Risks (Feed sizes on the panel)
+
+- Plan: "The 883 x 1920 strip and the 1080 x 608 band are fit-to-panel math. How a receiver scales and rotates the feed on this portrait-mounted panel is unknown until the test."
+- Finding: In an android-airplay-server report, an iPhone 16e sent 1000x2162 video to a receiver advertising 1080x2400: the sender sized its stream to fit the screen the receiver advertised. A contributor's fix made the receiver scale its advertised size to the decoder's limits. Where a feed lands therefore depends on the resolution and orientation the receiver advertises, not only on panel math. This supports keeping the plan's feed sizes marked as estimates until the test.
+- Source (2-independent-technical): https://github.com/jqssun/android-airplay-server/issues/30
+- Quote:
+
+  > It decides to send the receiver video of size: 1000x2162, seeing that it should fit within the receiver's advertised screen resolution.
+
+- Note: Opened 2026-07-15, closed 2026-07-16. The maintainer said the fix ships in the latest build and the reporter confirmed it on 2026-07-17. User report with logs.
+
+### Not found (followup-2)
+
+- Whether ws:// from a plain-http LAN page actually works in current Chrome for Android and iOS Safari (MDN's wording says most browsers no longer support WebSockets in insecure contexts) (looked: MDN Writing WebSocket client applications; MDN Mixed content; Chrome Local Network Access post)
+- Whether Safari/iOS applies an LNA-style rule to web pages reaching LAN addresses (looked: Chrome LNA post (links only Apple's app-level local network permission); WebKit Safari 26.0 post)
+- Whether Chrome had extended LNA gating (and its mixed-content exemption) to WebSockets by Dec 2026 (looked: Chrome LNA blog post and its Markdown export (says 'soon'))
+- Owner's choice between one web bundle and per-app bundles, and where the app registry lives (looked: Plan pp.8, 9, 22, 23 (owner decision; no external source applies))
+- Data sources for the photos and calendar apps, and whether 'photos' means camera capture or a gallery (looked: Plan pp.1, 11, 14, 21 (owner decision))
+- Whether the home-view board shows a 'Gallery' icon (looked: Board not accessible in this task; plan p.12 lists no icon labels)
+- Any public iCloud Photos API (looked: Apple Support 108314 (Shared Albums); iCloud 'Share a calendar' guide)
+- Apple documentation of iCloud CalDAV access for third-party apps (looked: iCloud 'Share a calendar on iCloud.com' page; search for public calendar sharing)
+- Google Photos Picker API scope name and how long access to picked items lasts (looked: developers.google.com/photos/picker get-started-picker and picking-experience pages)
+- Whether an unpublished, owner-only app in Testing status may use the Google Photos Ambient API (looked: Ambient API 'About' and 'Configure your app' pages)
+- Whether GeckoView's bundled root list includes ISRG Root X1 (stated for GeckoView itself) (looked: GeckoRuntimeSettings.Builder javadoc; Let's Encrypt 2023 post (covers Firefox Mobile only); search for GeckoView NSS roots)
+- Whether this Mirror's Android 6.0.1 CA store was ever updated to include ISRG Root X1 (looked: Needs an on-device check in Phase 1; no public source)
+- Certificate chains of the OTA host, store backend and render provider (looked: Those hosts are not chosen in the plan; only api.weather.gov was checked)
+- A 2026 primary statement of whether Android WebView defaults to the Android or the Chrome root store (looked: Chrome Root Store FAQ (does not mention WebView); NVISO July 2026 post (quotes a code comment only))
+- Landing figure for the owner's iPad (looked: Owner has not named a model; Apple iPad compare page gives resolutions only)
+- iOS/iPadOS/visionOS 26-27 compatibility reports for the eoleedi and Jheenz Android 6.0 forks (looked: GitHub API: both repos have issues disabled)
+- iOS 26/27, iPadOS or visionOS compatibility reports in jqssun/android-airplay-server (looked: gh issue search for 'iOS 26', 'iOS 27', 'iPadOS', 'Vision Pro', 'visionOS' in that repo)
+- Reports of release (non-beta) iOS 27.x mirroring to UxPlay (looked: UxPlay issues #535 and #540 (beta builds only); #647 (Vision Pro only))
+
+## Follow-up 3: GPU and measurement, gate criteria, store and Tier 2, undistortion and Rust, uncovered claims (`followup-3`)
+
+53 findings; 78 tool calls.
+
+
+### FUP3-01
+
+**Hardware WebRender on the Adreno 306 (GeckoView 143 built-in blocklist)** · pdf-claim · status `partly-confirmed` · impact `plan-detail` · plan pp. 11, 24 · affects: Hardware table (GPU row, p.11), Phase 2, Phase 3, Risks
+
+- Plan: GPU (Adreno 306, integrated) / rendering + ML delegate / compositing the UI, MediaPipe GPU delegate for pose / limited; measure fps, prefer the lite models
+- Finding: At the Firefox 143.0.4 release tag, Gecko's built-in Android blocklist does not block hardware WebRender (GPU compositing) on any Adreno GPU. FEATURE_WEBRENDER is blocked only on Mali-4xx (no GLES 3), PowerVR Rogue G6110, Vivante GC7000UL and certain PowerVR driver builds; every other renderer gets FEATURE_STATUS_OK. In source, then, GeckoView 143 should composite the UI on the Adreno 306 rather than fall back to software WebRender. No source states that it actually does on this unit's Android 6 driver, and runtime fallback and the downloaded blocklist are separate paths, so Phase 2 must check it on the unit (FUP3-07).
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/FIREFOX_143_0_4_RELEASE/widget/android/GfxInfo.cpp
+- Quote:
+
+  > if (aFeature == FEATURE_WEBRENDER) { ... if (isMali4xx) { // Mali 4xx does not support GLES 3. *aStatus = nsIGfxInfo::FEATURE_BLOCKED_DEVICE; aFailureId = "FEATURE_FAILURE_NO_GLES_3"; } else if (isPowerVrG6110) { ... } else if (isVivanteGC7000UL) { ... } else if (isPowerVrFenceSyncCrash) { ... } else { *aStatus = nsIGfxInfo::FEATURE_STATUS_OK; }
+
+- Note: Read with gh at tag FIREFOX_143_0_4_RELEASE of mozilla-firefox/firefox (repo pushed 2026-12-08T03:57Z). The mapping of the pinned AAR 143.0.20251003115653 (AND-13) to this exact tag was not verified; FIREFOX_143_0_RELEASE also exists. These rules run only when aDriverInfo is empty (code comment: 'Don't evaluate special cases when evaluating the downloaded blocklist').
+
+### FUP3-02
+
+**Adreno 306 graphics API level** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11 · affects: Hardware table (GPU row, p.11), Track C, Phase 2, Phase 4
+
+- Plan: GPU (Adreno 306, integrated) ... compositing the UI, MediaPipe GPU delegate for pose
+- Finding: Qualcomm's APQ8016E page gives the Adreno 306 as supporting OpenGL ES 3.0, plus DirectX 9.3 and OpenCL; it lists no Vulkan. That clears the GLES 3 floor Gecko applies to WebRender (FUP3-01) and bears on WebGL2 (FUP3-05). Whether the unit's Android 6.0.1 driver exposes a full ES 3.0 context has to be read off the device.
+- Source (1-primary): https://www.qualcomm.com/products/technology/processors/application-processors/apq8016e
+- Quote:
+
+  > Qualcomm® Adreno™ 306 GPU supports OpenGL ES 3.0, and DirectX 9.3 for next-generation media players.
+
+- Note: CNX Software (29 Sep 2016) lists 'Adreno 306 GPU with support for OpenGL ES 3.0/2.0/1.1, OpenCL 1.1e (Android only), DirectX 9.3 (Windows 10 only)'. The Qualcomm page carries no date.
+
+### FUP3-03
+
+**Adreno 3xx WebRender limits that add frame and startup cost** · gap-question · status `answered` · impact `plan-detail` · plan pp. 22, 24 · affects: Phase 2, Phase 3, Risks, Testing and audit strategy (performance budget)
+
+- Plan: GeckoView plus a React UI on a 2015 quad-A53 is the biggest open performance question. Must be measured, not assumed. / Target 60fps for the home view
+- Finding: GeckoView 143 turns off two WebRender features for every 'Adreno (TM) 3' renderer. The shader program-binary cache is off because loading binaries 'fails more often than not', which implies shaders are compiled at every start. Partial present is also blocked, because of rendering issues (bug 1695771). WebRender's GL layer adds a 128-byte PBO upload stride and VAO rebinding on Adreno 3xx. None of this turns off GPU compositing, but these are known costs for this GPU family, and the Phase 3 gate (60fps at 1080x1920) has to absorb them.
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/FIREFOX_143_0_4_RELEASE/widget/android/GfxInfo.cpp
+- Quote:
+
+  > // Program binaries are known to be buggy on Adreno 3xx. While we haven't // encountered any correctness or stability issues with them, loading them // fails more often than not, so is a waste of time. Better to just not // even attempt to cache them. See bug 1615574. ... // Block partial present on some devices due to rendering issues. // On Mali-Txxx due to bug 1680087 and bug 1707815. // On Adreno 3xx GPUs due to bug 1695771.
+
+- Note: gfx/wr/webrender/src/device/gl.rs at the same tag: 'let is_adreno_3xx = renderer_name.starts_with("Adreno (TM) 3");' ... '// On Adreno 3xx, alignments of < 128 bytes can result in corrupted // glyphs. See bug 1696039.' ... '// On some Adreno 3xx devices the vertex array object must be unbound and rebound after // an attached buffer has been orphaned.' No source quantifies these costs on this unit.
+
+### FUP3-04
+
+**WebGL is not blocklisted on the Adreno 306** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11 · affects: Track C, Phase 4, Hardware table (GPU row, p.11)
+
+- Plan: MediaPipe GPU delegate for pose
+- Finding: GeckoView 143's Android WebGL rule (FEATURE_WEBGL_OPENGL) blocks only 'Adreno 200' and 'Adreno 205' renderers, plus one device codenamed 'ville', so WebGL is allowed on the Adreno 306. API 23 changes one path only. The AndroidHardwareBuffer shared surface for out-of-process WebGL is enabled at API 26 and above, so the Mirror uses another surface-sharing path; in the code read, WebGL itself is not gated by API level. Gecko's GL-level feature removals name the Adreno 320 and 420, not the 306.
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/FIREFOX_143_0_4_RELEASE/widget/android/GfxInfo.cpp
+- Quote:
+
+  > if (aFeature == FEATURE_WEBGL_OPENGL) { if (mGLStrings->Renderer().Find("Adreno 200") != -1 || mGLStrings->Renderer().Find("Adreno 205") != -1) { *aStatus = nsIGfxInfo::FEATURE_BLOCKED_DEVICE; aFailureId = "FEATURE_FAILURE_ADRENO_20x";
+
+- Note: gfx/thebes/gfxPlatform.cpp at the same tag: '// Enable gl::SharedSurface of AndroidHardwareBuffer when API version is 26+ // and out-of-process WebGL is enabled.' gfx/gl/GLContext.cpp: 'if (Renderer() == GLRenderer::AdrenoTM320) { MarkUnsupported(GLFeature::standard_derivatives); }'; its renderer list names Adreno (TM) 305/320/330/420 but not 306. No source states the performance of the non-AHardwareBuffer path.
+
+### FUP3-05
+
+**WebGL2 in GeckoView 143 on this GPU** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11, 14 · affects: Track C, Phase 4, Risks
+
+- Plan: MediaPipe GPU delegate for pose / limited; measure fps, prefer the lite models
+- Finding: Nothing in GeckoView 143's source blocks WebGL2 on the Adreno 306. A WebGL 2 context is created only when the GL context supports a fixed list of features, among them 3D textures, sampler objects, transform feedback, uniform buffer objects and texture_storage; otherwise creation fails with 'WebGL 2 requires support for the following features'. The Adreno 306 is specified for OpenGL ES 3.0 (FUP3-02), but no fetched source shows the unit's Android 6 driver exposing every listed feature. Whether WebGL2 is available is a one-line test on the device. If WebGL2 fails, MediaPipe falls back to WebGL 1 (VIS-13).
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/FIREFOX_143_0_4_RELEASE/dom/canvas/WebGL2Context.cpp
+- Quote:
+
+  > static const gl::GLFeature kRequiredFeatures[] = { gl::GLFeature::blend_minmax, ... gl::GLFeature::sampler_objects, ... gl::GLFeature::texture_3D, ... gl::GLFeature::texture_storage, gl::GLFeature::transform_feedback2, gl::GLFeature::uniform_buffer_object, gl::GLFeature::uniform_matrix_nonsquare, gl::GLFeature::vertex_array_object}; ... "WebGL 2 requires support for the following" " features: %s",
+
+- Note: Read at tag FIREFOX_143_0_4_RELEASE. The file does not state which GLES version these features correspond to.
+
+### FUP3-06
+
+**WebGPU is off on Android in GeckoView 143** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11 · affects: Track C, Phase 4
+
+- Plan: MediaPipe GPU delegate for pose
+- Finding: GeckoView 143 blocks WebGPU on every Android device by default, so on the Mirror any MediaPipe GPU delegate must run on WebGL (FUP3-04, FUP3-05).
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/FIREFOX_143_0_4_RELEASE/widget/android/GfxInfo.cpp
+- Quote:
+
+  > if (aFeature == FEATURE_WEBGPU) { // Ensure WebGPU is disabled by default on Android until it is better // tested. *aStatus = nsIGfxInfo::FEATURE_BLOCKED_DEVICE; aFailureId = "FEATURE_FAILURE_WEBGPU_ANDROID";
+
+- Note: VIS-13 reports that MediaPipe's docs name WebGL/WebGPU for the GPU delegate.
+
+### FUP3-07
+
+**Telling GPU from software WebRender on the unit** · gap-question · status `answered` · impact `plan-detail` · plan pp. 21, 24 · affects: Phase 2, Phase 3, Risks
+
+- Plan: Gate: our engine renders full-screen at 1080x1920 and survives reboot. / Must be measured, not assumed.
+- Finding: Gecko reports its compositor in windowUtils.layerManagerType. Mozilla's own reftest harness treats a value starting with 'WebRender (Software' as software WebRender (SWGL). about:support's graphics data reads the same field (Troubleshoot.sys.mjs), and about:support is registered across Gecko (nsAboutRedirector). glass-host can therefore confirm the GPU path on the unit, by opening about:support or reading the field over remote debugging, and that check belongs in the Phase 2 gate. I did not test whether about:support renders inside a third-party GeckoView app.
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/FIREFOX_143_0_4_RELEASE/layout/tools/reftest/manifest.sys.mjs
+- Quote:
+
+  > sandbox.swgl = g.windowUtils.layerManagerType.startsWith( "WebRender (Software" );
+
+- Note: toolkit/modules/Troubleshoot.sys.mjs (same tag): 'data.windowLayerManagerType = winUtils.layerManagerType;'. docshell/base/nsAboutRedirector.cpp: '{"support", "chrome://global/content/aboutSupport.xhtml",'.
+
+### FUP3-08
+
+**GeckoView's remote-debugging switch** · gap-question · status `answered` · impact `plan-detail` · plan pp. 22 · affects: Phase 2, Track B (glass-host), Testing and audit strategy (performance budget)
+
+- Plan: Performance budget, measured on the device.
+- Finding: GeckoView 143's GeckoRuntimeSettings.Builder has remoteDebuggingEnabled(boolean), so a glass-host measurement build can turn DevTools access on. GeckoView then listens on the abstract socket @<package>/firefox-debugger-socket. Whether release builds ship with it off is the owner's call; no source sets a rule.
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/FIREFOX_143_0_4_RELEASE/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntimeSettings.java
+- Quote:
+
+  > /** * Set whether remote debugging support should be enabled. * * @param enabled True if remote debugging should be enabled. * @return This Builder instance. */ public @NonNull Builder remoteDebuggingEnabled(final boolean enabled) {
+
+- Note: mobile/shared/modules/geckoview/GeckoViewRemoteDebugger.sys.mjs (same tag): '// Socket address for USB remote debugger expects // @ANDROID_PACKAGE_NAME/firefox-debugger-socket.'
+
+### FUP3-09
+
+**about:debugging finds a custom GeckoView app over ADB** · gap-question · status `answered` · impact `plan-detail` · plan pp. 22 · affects: Phase 1, Phase 2, Phase 3, Testing and audit strategy (performance budget)
+
+- Plan: Performance budget, measured on the device.
+- Finding: Desktop about:debugging finds Android runtimes by running 'cat /proc/net/unix' over ADB and keeping every socket whose name contains 'firefox-debugger-socket', whatever the package. A package it doesn't recognise is listed as 'Firefox (<package>)'. With remote debugging on (FUP3-08), glass-host therefore shows up over USB just like Firefox for Android. This needs an authorised ADB link, which is Phase 1 work.
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/main/devtools/client/shared/remote-debugging/adb/adb-device.js
+- Quote:
+
+  > const query = "cat /proc/net/unix"; ... // Filter to lines with "firefox-debugger-socket" ... l.includes("firefox-debugger-socket")
+
+- Note: Read on main, the desktop side. adb-runtime.js (main): 'default: // Unknown package name return `Firefox (${packageName})`;'.
+
+### FUP3-10
+
+**DevTools' supported version window vs a frozen GeckoView 143** · gap-question · status `answered` · impact `plan-changing` · plan pp. 22, 24 · affects: Phase 0 (pin toolchains), Phase 2, Phase 3, Phase 4, Testing and audit strategy (performance budget)
+
+- Plan: Performance budget, measured on the device. ... These are gates, not aspirations, and they run on the 410E, not a fast laptop.
+- Finding: Current desktop DevTools officially support a remote runtime from version (local major - 3).0a1 up to, but not including, (local major + 1).0a1. For a GeckoView 143 runtime the supported desktop versions are therefore Firefox 143 to 146. Desktop Firefox 147 or later reports the Mirror's engine as TOO_OLD, and that includes the Firefox 159.0 bundled with Playwright 1.65.0 (FUP3-19). The on-device fps and memory gates therefore need a second pinned tool in Phase 0: an old desktop Firefox between 143 and 146 (143.0.4 is archived, FUP3-20). The alternative is the on-device ProfilerController route (FUP3-14).
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/main/devtools/client/shared/remote-debugging/version-checker.js
+- Quote:
+
+  > // DevTools backward compatibility policy allows to debug Firefox Release // from Nightly, which are usually 2 versions apart, but around release time // Nightly is bumped before release, so we accept 3 versions of gap. minVersion: localMajorVersion - 3 + ".0a1", // The maximum version is the first excluded from the support range. That's why we // increase the current version by 1 and use ".0a1" to point to the first Nightly. // We do not support forward compatibility at all. maxVersion: localMajorVersion + 1 + ".0a1",
+
+- Note: Read on main (repo pushed 2026-12-08). If desktop and runtime share major 143, the same file also flags TOO_RECENT when the runtime build is more than 7 days newer than the desktop build ('runtimeDate - localDate > 7 * MS_PER_DAY'). The about:debugging docs put the limit more loosely, as 'more than one major version older'. I did not read the current desktop stable version from a Mozilla page.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://github.com/mozilla-firefox/firefox/blob/main/devtools/client/shared/remote-debugging/version-checker.js
+
+  > // DevTools backward compatibility policy allows to debug Firefox Release // from Nightly, which are usually 2 versions apart, but around release time // Nightly is bumped before release, so we accept 3 versions of gap. minVersion: localMajorVersion - 3 + ".0a1", ... // We do not support forward compatibility at all. maxVersion: localMajorVersion + 1 + ".0a1", ... const isTooOld = Services.vc.compare(runtimeVersion, minVersion) < 0; | aboutdebugging.ftl: "The connected browser has an old version ({ $runtimeVersion }). The minimum supported version is ({ $minVersion }). This is an unsupported setup and may cause DevTools to fail." | Playwright v1.65.0 release notes: "Mozilla Firefox 159.0". Checked: desktop 143.0.4 buildID 20251003115653 matches the last GeckoView 143 on Maven (143.0.20251003115653), so the same-major 7-day build-date check also passes. TOO_OLD is a warning, not a block: RuntimePage.js still lists the debug targets.
+
+### FUP3-11
+
+**A too-old runtime gets a warning, not a block** · gap-question · status `answered` · impact `plan-detail` · plan pp. 22 · affects: Phase 2, Phase 3, Testing and audit strategy (performance budget)
+
+- Plan: Performance budget, measured on the device.
+- Finding: For a runtime outside the window, about:debugging shows a WARNING-level message saying the setup is unsupported and 'may cause DevTools to fail'. Only the Fennec 68 case is an ERROR. The connection is not refused, but measurements taken across the version gap come from an unsupported setup and should not count as gate evidence without cross-checking.
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/main/devtools/client/locales/en-US/aboutdebugging.ftl
+- Quote:
+
+  > about-debugging-browser-version-too-old = The connected browser has an old version ({ $runtimeVersion }). The minimum supported version is ({ $minVersion }). This is an unsupported setup and may cause DevTools to fail. Please update the connected browser. <a>Troubleshooting</a>
+
+- Note: devtools/client/aboutdebugging/src/components/CompatibilityWarning.js (main): 'const messageLevel = status === COMPATIBILITY_STATUS.TOO_OLD_FENNEC ? MESSAGE_LEVEL.ERROR : MESSAGE_LEVEL.WARNING;'
+
+### FUP3-12
+
+**about:debugging USB setup (Mozilla docs)** · gap-question · status `answered` · impact `plan-detail` · plan pp. 22 · affects: Phase 1, Phase 2
+
+- Plan: Performance budget, measured on the device.
+- Finding: Mozilla's about:debugging docs give the USB path: install adb only, enable Android 'USB debugging' and the app's remote-debugging setting, connect a cable, and apps with the setting on appear in about:debugging. The docs name Firefox for Android, not third-party GeckoView apps; the code in FUP3-09 shows those are discovered too. The docs also warn when the remote Firefox is 'more than one major version older'.
+- Source (1-primary): https://source.firefox.dev/docs/devtools-user/about_colon_debugging/index.html
+- Quote:
+
+  > Enable "USB debugging" in the Android Developer settings. ... Note: You do not need to install the full Android Studio SDK. Only adb is needed. ... All Firefox apps with the "Remote Debugging via USB" setting enabled will now appear in about:debugging. ... If the version of Firefox on your remote device is more than one major version older
+
+- Note: firefox-source-docs.mozilla.org/devtools-user/about_colon_debugging/index.html redirects (301) to this URL.
+
+### FUP3-13
+
+**Firefox Profiler's remote guide expects desktop Nightly** · gap-question · status `answered` · impact `plan-detail` · plan pp. 22 · affects: Phase 2, Phase 3, Phase 4, Testing and audit strategy (performance budget)
+
+- Plan: Target 60fps for the home view; measured fps for Tier 1 try-on
+- Finding: The Firefox Profiler guide profiles an Android Gecko app from desktop through about:debugging over USB, using the 'Profile Performance' panel; results open in profiler.firefox.com. The guide says to use desktop Firefox Nightly, which is outside the supported window for a frozen GeckoView 143 runtime (FUP3-10). The plan must therefore name the desktop build used for profiling, or profile on the device instead (FUP3-14).
+- Source (1-primary): https://github.com/firefox-devtools/profiler/blob/main/docs-user/guide-remote-profiling.md
+- Quote:
+
+  > To profile a Gecko Android build, you have to connect it to a Desktop Firefox browser. Please use [Firefox Nightly](https://www.mozilla.org/en-US/firefox/channel/desktop/#nightly) for this. ... click the _Profile Performance_ button. ... A new tab will open in [https://profiler.firefox.com/](https://profiler.firefox.com/) with the collected profile ready for inspection.
+
+- Note: Repo firefox-devtools/profiler pushed 2026-12-07. The guide warns that regular (non-'shippable') treeherder GeckoView builds lack uploaded symbols. Whether the Maven release AARs have symbols was not checked.
+
+### FUP3-14
+
+**On-device profiling with GeckoView's ProfilerController** · gap-question · status `answered` · impact `plan-detail` · plan pp. 22 · affects: Phase 2, Phase 3, Phase 4, Capability API / Control protocol, Testing and audit strategy (performance budget)
+
+- Plan: Target 60fps for the home view; measured fps for Tier 1 try-on
+- Finding: GeckoView 143 lets the host app run the Gecko profiler itself. ProfilerController.startProfiler(threadFilters, features) starts it, and stopProfiler() returns the profile as a gzip-compressed JSON byte array. glass-host could expose a debug-only 'capture profile' command over the Control protocol and save the file for analysis. That avoids desktop about:debugging and its version window altogether. I found no fetched page showing profiler.firefox.com loading such a file.
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/FIREFOX_143_0_4_RELEASE/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/ProfilerController.java
+- Quote:
+
+  > public static void startProfiler( @NonNull final String[] aFilters, @NonNull final String[] aFeaturesArr) { ... * Stop the profiler and capture the recorded profile. This method is asynchronous. * * @return GeckoResult for the captured profile. The profile is returned as a byte[] buffer * containing a gzip-compressed payload (with gzip header) of the profile JSON. */ public static @NonNull GeckoResult<byte[]> stopProfiler() {
+
+- Note: Read at tag FIREFOX_143_0_4_RELEASE.
+
+### FUP3-15
+
+**Measuring the memory ceiling on the unit** · gap-question · status `answered` · impact `plan-detail` · plan pp. 22 · affects: Testing and audit strategy (performance budget), Phase 3, Phase 4, Phase 6
+
+- Plan: a memory ceiling taken from the real unit
+- Finding: Android's dumpsys provides the method. 'adb shell dumpsys meminfo [-d] package_name|pid' snapshots a process's memory in KB with a PSS total, and PSS sums across processes to give real RAM use. 'adb shell dumpsys procstats --hours 3' tracks PSS, USS and RSS over time. If glass-host's GeckoView runs content in more than one process (not checked here), the ceiling should be the summed PSS. The same page documents 'dumpsys gfxinfo <package> framestats' for UI frame timing, but I did not check whether it sees frames Gecko composites itself.
+- Source (1-primary): https://developer.android.com/tools/dumpsys
+- Quote:
+
+  > adb shell dumpsys meminfo [-d] package_name|pid ... A characteristic of the PSS measurement is that you can add up the PSS across all processes to determine the actual memory being used by all processes. ... adb shell dumpsys procstats --hours 3
+
+- Note: The page notes that 'some details of the output differ across platform versions.'
+
+### FUP3-16
+
+**The engine for the Mac preview and visual tests is unspecified** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 5, 21, 23 · affects: WebView section (p.5), CLAUDE.md (Commands), Phase 0, Testing and audit strategy
+
+- Plan: We design against a known, bundled engine so the UI behaves identically in dev and on the glass. / `pnpm dev` start the home view + mock Capability API + preview / `pnpm test:visual` visual regression at 1080x1920
+- Finding: The plan never names the engine or version behind the Mac preview (pnpm dev) or the visual snapshots (pnpm test:visual). 'Behaves identically in dev and on the glass' can hold only if both run Gecko 143, and even then platform differences remain (FUP3-17). The sourced options are: desktop Firefox 143.0.4 driven by geckodriver (FUP3-20, FUP3-21); Playwright's patched Firefox at a nearby but different version (FUP3-18, FUP3-19); or snapshots taken on the unit through glass-host. The owner must pick one before Phase 0 pins toolchains.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Plan-internal gap; needs an owner decision.
+
+- **Verifier:** upheld (high confidence).
+  Source: docs/build-plan.pdf (pp.5, 18, 23)
+
+  > p.5: "We design against a known, bundled engine so the UI behaves identically in dev and on the glass." p.18: "pnpm dev serves the home view locally; the tooling/preview harness frames it at exactly 1080x1920 so you audit the real aspect on the laptop." p.23: "`pnpm test:visual` visual regression at 1080x1920". None of the 27 pages names Playwright, Firefox, geckodriver or any engine version. Gecko is capped at 143: android-sdk.configure has min_sdk_version="21" at FIREFOX_143_0_4_RELEASE and min_sdk_version="26" at FIREFOX_144_0_RELEASE. archive.mozilla.org/pub/firefox/releases/143.0.4/ lists mac/. The geckodriver Support table gives 0.36.0 a Firefox minimum of 115 ESR and no maximum.
+
+### FUP3-17
+
+**Same engine, different text rendering on Android 6** · pdf-claim · status `contradicted` · impact `plan-changing` · plan pp. 5 · affects: WebView section (p.5), packages/ui design system, Testing and audit strategy (visual regression), CLAUDE.md (Conventions), Phase 0, Phase 3
+
+- Plan: We design against a known, bundled engine so the UI behaves identically in dev and on the glass.
+- Finding: Matching engine versions do not guarantee identical behaviour. On Android API 23 and below, GeckoView 143 turns off OpenType font variations (gfxAndroidPlatform::CheckVariationFontSupport returns false) because the system FreeType is too old. The Mirror runs Android 6.0.1, which is API 23. A design system built on variable fonts (variable weights, font-variation-settings) would render one way in a desktop preview and another on the glass, and Mac-side visual-regression snapshots would not catch it. packages/ui should ship static font instances, or the baselines should come from the unit.
+- Source (1-primary): https://github.com/mozilla-firefox/firefox/blob/FIREFOX_143_0_4_RELEASE/gfx/thebes/gfxAndroidPlatform.cpp
+- Quote:
+
+  > bool gfxAndroidPlatform::CheckVariationFontSupport() { // Don't attempt to use variations on Android API versions up to Marshmallow, // because the system freetype version is too old and the parent process may // access it during printing (bug 1845174). return jni::GetAPIVersion() > 23; }
+
+- Note: The code read does not show what Gecko renders when variations are off. Other platform differences, such as installed fonts and GPU paths, were not surveyed.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://github.com/mozilla-firefox/firefox/blob/FIREFOX_143_0_4_RELEASE/gfx/thebes/gfxAndroidPlatform.cpp
+
+  > bool gfxAndroidPlatform::CheckVariationFontSupport() { // Don't attempt to use variations on Android API versions up to Marshmallow, // because the system freetype version is too old and the parent process may // access it during printing (bug 1845174). return jni::GetAPIVersion() > 23; } | gfxPlatform.cpp at the same tag: "if (!gfxPlatform::HasVariationFontSupport()) { // Ensure variation fonts are disabled and the pref is locked. Preferences::SetBool(FONT_VARIATIONS_PREF, false, PrefValueKind::Default); Preferences::SetBool(FONT_VARIATIONS_PREF, false); Preferences::Lock(FONT_VARIATIONS_PREF);" with #define FONT_VARIATIONS_PREF "layout.css.font-variations.enabled"
+
+### FUP3-18
+
+**Playwright cannot run the pinned Gecko** · gap-question · status `answered` · impact `plan-changing` · plan pp. 5, 21 · affects: Testing and audit strategy (visual regression), CLAUDE.md (pnpm test:visual), Phase 0, Phase 6
+
+- Plan: Snapshot the home view and every app at 1080x1920; any unintended pixel change fails the build. / We design against a known, bundled engine so the UI behaves identically in dev and on the glass.
+- Finding: If pnpm test:visual uses Playwright, its Firefox is a patched build that tracks recent Firefox Stable. Branded Firefox does not work, and each Playwright version needs its own browser binaries. Playwright snapshots therefore cannot run Gecko 143, and each Playwright upgrade moves them further from the glass.
+- Source (1-primary): https://playwright.dev/docs/browsers
+- Quote:
+
+  > Playwright's Firefox version matches the recent Firefox Stable build. ... Playwright doesn't work with the branded version of Firefox since it relies on patches. ... Each version of Playwright needs specific versions of browser binaries to operate.
+
+- **Verifier:** not upheld (high confidence). The three doc sentences appear verbatim on playwright.dev/docs/browsers. The conclusion 'Playwright snapshots therefore cannot run Gecko 143' is wrong. Playwright v1.56.0 and v1.56.1 ship an optional 'firefox-beta' browser at browserVersion 143.0b10 (revision 1490, installByDefault false). The registry treats it as a download-on-demand executable, with macOS builds including mac arm64, and the Playwright CDN still serves the mac-arm64 zip (HTTP 200, about 95 MB). Pinning Playwright 1.56.x therefore gives a Playwright-patched Gecko 143 (beta 10) on the Mac. It is still a patched desktop beta, not the GeckoView 143.0 release on Android 6. It is also not the default 'firefox' build, which is 142.0.1 in 1.56.x, 144.0.2 in 1.57.0 and 159.0 in 1.65.0. The rest stands: later Playwright versions move further from the glass.
+  Source: https://github.com/microsoft/playwright/blob/v1.56.1/packages/playwright-core/browsers.json
+
+  > { "name": "firefox-beta", "revision": "1490", "installByDefault": false, "browserVersion": "143.0b10" } | registry/index.ts@v1.56.1: "name: 'firefox-beta', browserName: 'firefox', ... installType: firefoxBeta.installByDefault ? 'download-by-default' : 'download-on-demand'"
+
+### FUP3-19
+
+**Firefox versions bundled with Playwright releases** · gap-question · status `answered` · impact `plan-detail` · plan pp. 21 · affects: Phase 0 (pin toolchains), Testing and audit strategy
+
+- Plan: Snapshot the home view and every app at 1080x1920; any unintended pixel change fails the build.
+- Finding: No Playwright release bundles Firefox 143. v1.56.0 (2025-10-06) ships Mozilla Firefox 142.0.1, v1.57.0 (2025-11-25) ships 144.0.2, and the newest, v1.65.0 (2026-11-05), ships 159.0, 16 major versions past the pinned GeckoView 143. Pinning Playwright 1.56 or 1.57 gets within one major version of the engine but freezes the test runner at a 2025 release.
+- Source (1-primary): https://github.com/microsoft/playwright/releases
+- Quote:
+
+  > Mozilla Firefox 142.0.1 ... Mozilla Firefox 144.0.2 ... Mozilla Firefox 159.0
+
+- Note: Read with gh api repos/microsoft/playwright/releases. The three quotes come from the release notes of v1.56.0 (published 2025-10-06), v1.57.0 (2025-11-25) and v1.65.0 (2026-11-05), in that order.
+
+### FUP3-20
+
+**Desktop Firefox 143.0.4 for macOS is still archived** · gap-question · status `answered` · impact `plan-detail` · plan pp. 21 · affects: Phase 0 (pin toolchains), Testing and audit strategy, CLAUDE.md (pnpm dev)
+
+- Plan: Gate: contracts frozen, mocks in place, pnpm dev runs the shell on the Mac.
+- Finding: Mozilla's release archive still serves a macOS build of Firefox 143.0.4 (HTTP 200, 'Firefox 143.0.4.dmg'), with SHA256SUMS and a signature file in the parent folder. The Mac preview and visual tests can therefore run the same Gecko release line as the pinned GeckoView. It is still desktop Gecko, not Android GeckoView, so differences like FUP3-17 remain. Being an old release, it should be used only for local preview and tests.
+- Source (1-primary): https://archive.mozilla.org/pub/firefox/releases/143.0.4/mac/en-US/
+- Quote:
+
+  > Firefox 143.0.4.dmg
+
+- Note: Fetched 2026-12-07 with curl. The parent listing also has SHA256SUMS and SHA256SUMS.asc. Whether 143.0.4 is the exact Gecko revision inside GeckoView 143.0.20251003115653 was not verified.
+
+### FUP3-21
+
+**geckodriver can drive desktop Firefox 143** · gap-question · status `answered` · impact `plan-detail` · plan pp. 23 · affects: Testing and audit strategy, Phase 0, CLAUDE.md (pnpm test:visual)
+
+- Plan: `pnpm test:visual` visual regression at 1080x1920
+- Finding: Mozilla's geckodriver support table gives the minimum Firefox for geckodriver 0.34.0 to 0.37.1 as '115 ESR', with no maximum. WebDriver tooling such as Selenium can therefore drive the archived desktop Firefox 143.0.4 for 1080x1920 snapshots, which Playwright cannot do (FUP3-18).
+- Source (1-primary): https://source.firefox.dev/docs/testing/geckodriver/Support.html
+- Quote:
+
+  > 0.37.1 ... ≥ 3.11 (3.14 Python) ... 115 ESR ... n/a
+
+- Note: The extracted table merged some cells, so which column 'n/a' belongs to is ambiguous. By the stated column order (geckodriver, Selenium min/max, Firefox min/max), '115 ESR' is the Firefox minimum.
+
+### FUP3-22
+
+**Phase 2's gate lacks the promised speed measurement** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 2, 21 · affects: Decisions table, Phase 2, Phase 3
+
+- Plan: How the UI runs / A web UI in a bundled engine (GeckoView), not the stock WebView / Decided / Speed is measured in Phase 2 (p.2) vs Gate: our engine renders full-screen at 1080x1920 and survives reboot. (p.21)
+- Finding: The plan contradicts itself. The Decisions table says a Phase 2 speed measurement settles the engine choice, but the Phase 2 gate tests only full-screen rendering and surviving a reboot. Speed is first judged at Phase 3's '60fps', after the home view is built. The owner must either add a measurable speed check to Phase 2, such as a reference page's fps and memory on the unit using FUP3-07 to FUP3-15, or reword the Decisions row.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Plan-internal (pp.2, 21); no external source settles it.
+
+- **Verifier:** upheld (high confidence).
+  Source: docs/build-plan.pdf (pp.2, 21)
+
+  > p.2: "How the UI runs | A web UI in a bundled engine (GeckoView), not the stock WebView | Decided | Speed is measured in Phase 2". p.21: "Phase 2 - Glass host. Build glass-host with the bundled engine; load a placeholder page; set as default HOME. Gate: our engine renders full-screen at 1080x1920 and survives reboot." p.21: "Phase 3 - ... home view at 60fps"
+
+### FUP3-23
+
+**No fallback if the 60fps gate fails** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 21, 22 · affects: Phase 3, Risks, Decisions table
+
+- Plan: home view at 60fps (p.21); Target 60fps for the home view ... These are gates, not aspirations (p.22)
+- Finding: No phase says what happens if the home view misses 60fps on the 410E. Other lenses found every engine option frozen at its last API-23 release (AND-10, AND-13, AND-17, AND-18), and FUP3-03 lists known Adreno 3xx WebRender costs, so a miss is a real possibility. The response is an owner decision: a lighter UI and motion budget, a lower target, or another rendering approach. I did not research it further.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: The AND-* ids are other lenses' findings and were not re-verified here.
+
+- **Verifier:** upheld (medium confidence).
+  Source: docs/build-plan.pdf (pp.15, 21, 22, 24)
+
+  > p.21: "home view at 60fps". p.22: "Target 60fps for the home view ... These are gates, not aspirations". p.24: "GeckoView plus a React UI on a 2015 quad-A53 is the biggest open performance question. Must be measured, not assumed." The plan's only fallback covers Tier 1, not the home view. p.15: "If the on-device chip cannot carry Tier 1 smoothly after measurement, the add-ons that actually move the needle are: ...". The engine freeze is confirmed for GeckoView only: min_sdk_version rises to "26" at FIREFOX_144_0_RELEASE. The other lenses' WebView and Adreno claims were not re-checked.
+
+### FUP3-24
+
+**Phase 4's 'acceptably' and the memory ceiling have no numbers** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 21, 22 · affects: Phase 4, Testing and audit strategy (performance budget), Risks
+
+- Plan: Gate: overlay tracks acceptably on the 410E. (p.21); a memory ceiling taken from the real unit. These are gates, not aspirations (p.22)
+- Finding: As written, neither gate can pass or fail. Phase 4 needs a minimum overlay fps and a latency or jitter bound, and the memory gate needs a figure in MB or a rule for deriving one on the unit. No fetched source gives pose or segmentation figures for the Snapdragon 410E or Adreno 306; MediaPipe publishes only Pixel 3 and Pixel 6 reference figures (FUP3-25, FUP3-26). The owner must set the numbers, or define how Phase 1/2 readings set them (method: FUP3-14, FUP3-15).
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Plan-internal; needs an owner decision.
+
+- **Verifier:** upheld (medium confidence).
+  Source: docs/build-plan.pdf (pp.21, 22)
+
+  > p.21: "measure fps on-device. Gate: overlay tracks acceptably on the 410E." p.22: "measured fps for Tier 1 try-on; a memory ceiling taken from the real unit. These are gates, not aspirations". MediaPipe image_segmenter page: "The latency result is the average latency on Pixel 6 using CPU / GPU." The Pixel 3 figure was not re-verified, and the pose page's benchmarks are not in its served HTML.
+
+### FUP3-25
+
+**MediaPipe pose Lite reference throughput** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11, 14 · affects: Phase 4, Track C, Hardware table (GPU row, p.11)
+
+- Plan: limited; measure fps, prefer the lite models (p.11); The web package is @mediapipe/tasks-vision with the lite pose model. (p.14)
+- Finding: The Lite pose model card, linked from Google's pose landmarker page, gives about 44 FPS on CPU (XNNPACK) and about 49 FPS on GPU on a Pixel 3. These are reference figures, not 410E figures, and the page gives none for the web (WASM) runtime. Google's current pose landmarker page has no latency table, only input shapes (detector 224x224x3, landmarker 256x256x3).
+- Source (1-primary): https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Lite
+- Quote:
+
+  > Pixel 3 throughput for the Lite model is ≈44 FPS (CPU XNNPACK) / ≈49 FPS (GPU).
+
+- Note: Linked as the Lite model card from developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker (ai.google.dev redirects there with a 301). The Hugging Face page says its figures come from the bundled upstream Google model-card PDF; license metadata is apache-2.0. Pose landmarker page: 'Pose detector: 224 x 224 x 3 Pose landmarker: 256 x 256 x 3'.
+
+### FUP3-26
+
+**MediaPipe segmentation: Pixel 6 latency and intended framing** · gap-question · status `answered` · impact `plan-detail` · plan pp. 14, 21 · affects: Phase 4, Track C
+
+- Plan: MediaPipe Tasks runs pose landmarking and segmentation on-device, in the web layer via WASM with an optional GPU delegate
+- Finding: Google's image segmenter page lists Pixel 6 averages: SelfieSegmenter (square, 256x256) at 33.46 ms CPU and 35.15 ms GPU, and SelfieMulticlass (256x256) at 217.76 ms CPU and 71.24 ms GPU. It describes the selfie models as portrait segmenters, with the landscape variant meant for video calls, and gives no subject distance. Whether they hold at the Closet's full-body, mirror-distance framing is untested and belongs in Phase 4's measurement. As with pose, there are no 410E figures.
+- Source (1-primary): https://developers.google.com/edge/mediapipe/solutions/vision/image_segmenter
+- Quote:
+
+  > The latency result is the average latency on Pixel 6 using CPU / GPU. ... 33.46ms ... 35.15ms ... 217.76ms ... 71.24ms ... This model can segment the portrait of a person, and can be used for replacing or modifying the background in an image. ... may be more efficient for applications where the input is always that shape, such as video calls.
+
+### FUP3-27
+
+**Visual regression is required from the first change but built in Phase 6** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 21, 23 · affects: CLAUDE.md (Definition of done, Commands), Phase 0, Phase 6, Testing and audit strategy
+
+- Plan: Passes unit, contract, and visual-regression tests. (p.23) vs Phase 6 - Harden. Visual-regression suite, measured perf budget, OTA with rollback, docs. (p.21)
+- Finding: The plan contradicts itself. CLAUDE.md's definition of done requires every change to pass visual-regression tests and lists pnpm test:visual, yet the suite is a Phase 6 deliverable. The baselines are design-board exports at 1080x1920 (p.21), so a minimal harness could exist from Phase 0, but the plan does not say so. The owner must either move a minimal test:visual into the Phase 0 scaffold (engine per FUP3-16) or relax the definition of done until Phase 6.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Plan-internal; needs an owner decision.
+
+- **Verifier:** upheld (high confidence).
+  Source: docs/build-plan.pdf (pp.7, 21, 23)
+
+  > p.23: "## Definition of done for a change ... - Passes unit, contract, and visual-regression tests." and "`pnpm test:visual` visual regression at 1080x1920". p.21: "Phase 6 - Harden. Visual-regression suite, measured perf budget, OTA with rollback, docs." p.21: "The first baselines are the design boards, exported at 1080x1920." The p.7 scaffold reserves an empty folder only: "tooling/ preview/ # device-accurate 1080x1920 harness visual-regression/"
+
+### FUP3-28
+
+**The store is picked after the Phase 0 spec freeze** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 2, 8, 21 · affects: Decisions table, Phase 0, Phase 5, Track D
+
+- Plan: Store behind Closet / The board carries [YOUR STORE] and [PRICE] placeholders / Open / Your pick, before Phase 5 (p.2); define the Capability API / Control protocol / service specs. Gate: contracts frozen, mocks in place (p.21); Weather proxy, catalog/inventory, order webhook (p.8)
+- Finding: The order is inverted. The catalog, inventory and order specs freeze in Phase 0, but the store that shapes them is chosen only 'before Phase 5', and the candidates expose different shapes. Shopify has a Storefront cart with a hosted checkoutUrl plus Admin webhooks (FUP3-29 to FUP3-31); WooCommerce's Store API is unauthenticated REST under wc/store/v1 (FUP3-32). The owner must either pick the store before Phase 0 or freeze a store-neutral internal spec with an adapter per store in services/.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Plan-internal ordering; needs an owner decision.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://developer.woocommerce.com/docs/apis/store-api/
+
+  > Plan p.2: "Store behind Closet | The board carries [YOUR STORE] and [PRICE] placeholders | Open | Your pick, before Phase 5". p.21: "Phase 0 ... define the Capability API / Control protocol / service specs. Gate: contracts frozen, mocks in place". p.8: "Weather proxy, catalog/inventory, order webhook". WooCommerce: "This is an unauthenticated API. It does not require API keys or authentication tokens for access." and "Resources in the Store API are all found within the wc/store/v1 namespace". Shopify Admin WebhookSubscriptionTopic lists ORDERS_CREATE.
+
+### FUP3-29
+
+**'Simple e-commerce' and checkout on a mirror with no touchscreen** · pdf-claim · status `partly-confirmed` · impact `plan-changing` · plan pp. 15, 21 · affects: Phase 5, Closet board (Order), Phone remote, Track D
+
+- Plan: The "bring it to me" / order action is simple e-commerce once a garment and image are chosen.
+- Finding: The building blocks exist: a Shopify Storefront cart exposes a checkoutUrl. But Shopify says to send buyers to its web checkout to complete the purchase, so payment and address entry happen in a browser checkout. On a mirror with no touchscreen this implies a handoff, such as opening the checkoutUrl on the phone remote or through a QR code, rather than finishing the order on the glass. No fetched source calls this 'simple'. Phase 5's 'end-to-end from pick to order' should name the handoff step.
+- Source (1-primary): https://shopify.dev/docs/api/storefront/latest/objects/Cart
+- Quote:
+
+  > The URL of the checkout for the cart. ... Use the checkoutUrl field to direct buyers to Shopify's web checkout to complete their purchase.
+
+- Note: Page shows API version 2026-10. The phone or QR handoff is my inference from the quote, not a Shopify statement.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://shopify.dev/docs/api/storefront/latest/objects/Cart
+
+  > "checkoutUrl • URL! non-null The URL of the checkout for the cart." ... "Use the checkoutUrl field to direct buyers to Shopify's web checkout to complete their purchase." Plan p.13: "No touch. The glass has no touchscreen, so every action on a board must be reachable from the phone remote."
+
+### FUP3-30
+
+**Shopify variant data for the Closet board** · gap-question · status `answered` · impact `plan-detail` · plan pp. 12 · affects: Closet board, Phase 5, Track D (catalog/inventory spec)
+
+- Plan: Live camera view; four categories of four items; five colours; sizes XS to XL; Bring It to Me and Order
+- Finding: Shopify's ProductVariant covers what the board needs. selectedOptions carries option values such as colour and size. Each variant has its own image (falling back to the product image), a price and availableForSale, and quantityAvailable gives the sellable online stock, though it needs token access. The API cannot say whether a store's photos work as pose-anchored overlay art or as try-on garment input; that depends on the merchant's images.
+- Source (1-primary): https://shopify.dev/docs/api/storefront/latest/objects/ProductVariant
+- Quote:
+
+  > List of product options applied to the variant. ... Image associated with the product variant. This field falls back to the product image if no image is available. ... The sellable quantity of the variant for online sales channels.
+
+- Note: quantityAvailable is marked 'Token access required', and the object 'Requires `unauthenticated_read_product_listings` access scope.' Page shows API version 2026-10.
+
+### FUP3-31
+
+**Shopify order and inventory webhooks** · gap-question · status `answered` · impact `plan-detail` · plan pp. 8 · affects: Track D (order webhook), Phase 5
+
+- Plan: Weather proxy, catalog/inventory, order webhook
+- Finding: The plan's 'order webhook' maps to Shopify Admin API webhook topics: orders/create (fires whenever an order is created), orders/paid, inventory_levels/update and products/update. They require the read_orders, read_inventory and read_products scopes respectively.
+- Source (1-primary): https://shopify.dev/docs/api/admin-graphql/latest/enums/WebhookSubscriptionTopic
+- Quote:
+
+  > The webhook topic for `orders/create` events. Occurs whenever an order is created. ... Requires at least one of the following scopes: read_orders, read_marketplace_orders. ... The webhook topic for `inventory_levels/update` events. Occurs whenever an inventory level is updated. ... Requires the `read_inventory` scope.
+
+- Note: Page shows API version 2026-10.
+
+### FUP3-32
+
+**WooCommerce Store API as an alternative store** · gap-question · status `answered` · impact `plan-detail` · plan pp. 2 · affects: Decisions table (Store behind Closet), Phase 5, Track D
+
+- Plan: Store behind Closet ... Your pick, before Phase 5
+- Finding: WooCommerce's Store API is a public, unauthenticated REST API for customer-facing products, cart, checkout and order routes under wc/store/v1. Writes use a Nonce or Cart-Token header. The page does not describe how the checkout endpoint takes payment ('facilitating payment' appears only as a use case), so the no-touch payment step needs the same check as Shopify's. WooCommerce webhooks were not checked.
+- Source (1-primary): https://developer.woocommerce.com/docs/apis/store-api/
+- Quote:
+
+  > provides public Rest API endpoints for the development of customer-facing cart, checkout, and product functionality. ... This is an unauthenticated API. It does not require API keys or authentication tokens for access. ... Resources in the Store API are all found within the `wc/store/v1` namespace
+
+### FUP3-33
+
+**'Bring It to Me' is undefined for a home unit** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 12, 15, 21 · affects: Closet board, Phase 0, Phase 5, Track D
+
+- Plan: Bring It to Me and Order (p.12); "bring to me"/order action (p.21)
+- Finding: The plan never says what 'Bring It to Me' does on a home mirror: shipping, a store hold, or nothing different from Order. No fetched source defines it, and Phase 5's gate ('end-to-end from pick to order') tests only the order path. The owner must define it, or drop it from the Closet board, before the Phase 0 order spec freezes.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Plan-internal; needs an owner decision.
+
+- **Verifier:** upheld (high confidence).
+  Source: docs/build-plan.pdf (pp.12, 15, 21)
+
+  > p.12: "Closet ... Live camera view; four categories of four items; five colours; sizes XS to XL; Bring It to Me and Order". p.15: "The "bring it to me" / order action is simple e-commerce once a garment and image are chosen." p.21: "Phase 5 ... "bring to me"/order action. Gate: end-to-end from pick to order." These are the only mentions in 27 pages, and none defines the action.
+
+### FUP3-34
+
+**Decart for a single captured frame (the plan's cited repo)** · pdf-claim · status `partly-confirmed` · impact `plan-changing` · plan pp. 15, 25 · affects: The Closet try-on (Tier 2 tooling), Phase 5, Engineering principles (Local-first), Sources, services/tryon
+
+- Plan: Tier 2 tooling: a hosted render such as Decart for the photoreal pass on a single captured frame.
+- Finding: Decart does offer hosted photoreal try-on, but the plan's cited examples repo shows it as a live stream. lucy-vton-latest takes a live camera feed and a garment image over WebRTC and streams video back. That conflicts with the plan's single captured frame and with its framing of Tier 2 as the only step that leaves the device. It would also need WebRTC and camera capture in the bundled engine. This agrees with VIS-06; FUP3-53 checks Decart's full model list.
+- Source (1-primary): https://github.com/DecartAI/tryon-examples/blob/main/README.md
+- Quote:
+
+  > Decart's `lucy-vton-latest` model takes a live camera feed and a garment reference image, then streams back video of the person wearing that garment - all through a WebRTC connection with no server-side rendering.
+
+- Note: Repo is MIT, pushed 2026-10-06. I identified it as the plan's cited Decart link through VIS-06; I did not re-read the PDF's link annotation in this task.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://github.com/DecartAI/tryon-examples/blob/main/README.md
+
+  > "Decart's `lucy-vton-latest` model takes a live camera feed and a garment reference image, then streams back video of the person wearing that garment - all through a WebRTC connection with no server-side rendering." ... "The frontend fetches a token, opens the camera, and establishes a WebRTC connection to `lucy-vton-latest`." The plan's p.15 link annotation is https://github.com/DecartAI/tryon-examples.
+
+### FUP3-53
+
+**Does Decart list an image-in/image-out try-on model?** · gap-question · status `answered` · impact `plan-changing` · plan pp. 15 · affects: The Closet try-on (Tier 2 tooling), Phase 5, Sources
+
+- Plan: Tier 2 tooling: a hosted render such as Decart for the photoreal pass on a single captured frame.
+- Finding: No. Decart's model list offers its try-on models (Lucy VTON 3.5 and 3.6) only as Realtime (live streams) and Video (pre-recorded video, processed asynchronously). Its one Image model, Lucy Image 2, is a general editor at 480p or 720p, not a try-on model. A single-frame Tier 2 therefore needs another provider (FUP3-35, FUP3-38), or a general image-edit workaround that Decart does not document as try-on.
+- Source (1-primary): https://docs.platform.decart.ai/getting-started/models.md
+- Quote:
+
+  > Latest virtual try-on model for live streams ... Latest virtual try-on model for pre-recorded video ... Edits and transforms images at 480p or 720p ... Video models process pre-recorded video asynchronously.
+
+- Note: The page also lists -latest aliases (lucy-vton-latest, lucy-image-latest).
+
+- **Verifier:** upheld (high confidence).
+  Source: https://docs.platform.decart.ai/getting-started/models.md
+
+  > "## Realtime models ... | **Lucy VTON 3.6** | `lucy-vton-3.6` | 720p | Virtual try-on (latest) | | **Lucy VTON 3.5** | `lucy-vton-3.5` | 720p | Virtual try-on | ... ## Video models Video models process pre-recorded video asynchronously. ... ## Image models Image models edit and transform images. | **Lucy Image 2** | `lucy-image-2` | 480p, 720p | Image editing |". The researcher's quoted phrases are not verbatim on the current page, but the substance matches.
+
+### FUP3-35
+
+**FASHN Try-On v1.6 as a single-image Tier 2 provider** · gap-question · status `answered` · impact `plan-changing` · plan pp. 14, 15 · affects: The Closet try-on (Tier 2 tooling), Phase 5, services/tryon, Sources
+
+- Plan: Tier 2 tooling: a hosted render such as Decart for the photoreal pass on a single captured frame.
+- Finding: FASHN's Try-On v1.6 API fits the plan's capture-one-frame hybrid. It takes one person image (model_image) and one garment image, returns URLs of the try-on images, and processes inputs at 864x1296. Garment categories are auto, tops, bottoms and one-pieces. FASHN calls it 'optimized for real-time e-commerce integrations', but its own timing table gives about 5 to 17 s per image (FUP3-51). Pricing and retention are in FUP3-37 and FUP3-36.
+- Source (1-primary): https://docs.fashn.ai/api-reference/tryon-v1-6
+- Quote:
+
+  > Virtual Try-On v1.6 is a fast, lightweight virtual try-on model optimized for real-time e-commerce integrations. ... Primary image of the person on whom the virtual try-on will be performed. ... Reference image of the clothing item to be tried on the `model_image`. ... Input images are processed at 864 × 1296 px.
+
+- Note: Commercial-use terms were not checked. The page says only 'This technology is designed for ethical virtual try-on applications.'
+
+- **Verifier:** upheld (high confidence).
+  Source: https://docs.fashn.ai/api-reference/tryon-v1-6
+
+  > "Virtual Try-On v1.6 is a fast, lightweight virtual try-on model optimized for real-time e-commerce integrations." "Primary image of the person on whom the virtual try-on will be performed." "Reference image of the clothing item to be tried on the `model_image`." "category (`auto | tops | bottoms | one-pieces`)" "Input images are processed at 864 × 1296 px." "`performance` | About 5 seconds ... `quality` | About 12–17 seconds, depending on the input resolution" "output": ["https://cdn.fashn.ai/.../output_0.png"]
+
+### FUP3-36
+
+**FASHN data retention and training use** · gap-question · status `answered` · impact `plan-detail` · plan pp. 14, 15 · affects: Engineering principles (Local-first, cloud-optional), Phase 5, services/tryon
+
+- Plan: Seconds per frame, or cloud GPU + bandwidth + a privacy tradeoff (p.14); Treat Tier 2 as opt-in per use, since it is the only step that leaves the device. (p.15)
+- Finding: FASHN's docs make the Tier 2 privacy tradeoff concrete. A submitted image URL is fetched only to process the request, and base64 inputs are deleted when the request finishes, with a one-day cleanup backstop. Output images on FASHN's CDN are scheduled for deletion after three days, or kept 60 minutes when return_base64 is used. Customer content is not used for training unless the customer opts in. Request records (parameters and URLs, not images) are not deleted automatically, and there is no deletion endpoint.
+- Source (1-primary): https://docs.fashn.ai/api-overview/data-retention-privacy
+- Quote:
+
+  > The image is fetched only to process the request. ... Scheduled for deletion after three days. ... Available for 60 minutes after completion. ... FASHN does not use Customer Content to train, fine-tune, or improve its own or third-party AI models ... Not deleted automatically. ... currently no deletion endpoint.
+
+- Note: docs.fashn.ai/fashn-api/data-retention-privacy returned HTTP 404; the api-overview path is the current one.
+
+### FUP3-37
+
+**FASHN API pricing** · gap-question · status `answered` · impact `plan-detail` · plan pp. 14 · affects: Phase 5, services/tryon
+
+- Plan: Seconds per frame, or cloud GPU + bandwidth + a privacy tradeoff
+- Finding: FASHN's on-demand API costs $0.075 per credit, with a $7.50 minimum purchase (100 credits). The page's pricing table lists Try-On v1.6 at 1 credit per output, and failed predictions are free.
+- Source (1-primary): https://help.fashn.ai/plans-and-pricing/api-pricing
+- Quote:
+
+  > $0.075 per credit ... Failed predictions do not consume credits.
+
+- Note: The 1-credit cost comes from a table cell, not a sentence on the page.
+
+### FUP3-38
+
+**Google Vertex AI Virtual Try-On (virtual-try-on-001)** · gap-question · status `answered` · impact `plan-detail` · plan pp. 15 · affects: The Closet try-on (Tier 2 tooling), Phase 5, Sources
+
+- Plan: Tier 2 tooling: a hosted render such as Decart for the photoreal pass on a single captured frame.
+- Finding: Google Cloud's Vertex AI offers a hosted single-image try-on model, virtual-try-on-001. It takes an image of a person plus product photos and returns up to 4 images at the input resolution, with inputs up to 10MB. The model page gives no launch stage, release date, price or data-use terms, and the official pricing page returned no readable content to this fetch.
+- Source (1-primary): https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models/imagen/virtual-try-on-001
+- Quote:
+
+  > `virtual-try-on-001` ... from an image of a person and product photos that you provide ... Maximum number of output images per prompt: 4 ... Supported resolutions: Same as input image ... Maximum image size: 10MB
+
+- Note: Aggregator pages (leads only) list about $0.06 per image and a 2027-03-15 deprecation for virtual-try-on-001; neither was confirmed on a Google page. cloud.google.com/vertex-ai/... redirects (301) to docs.cloud.google.com.
+
+### FUP3-39
+
+**'Fisheye needs undistort' for pose and overlay** · pdf-claim · status `not-found` · impact `plan-changing` · plan pp. 10, 11 · affects: Languages and the lean stack (Rust row), Hardware table (Camera row, p.11), Phase 4, CLAUDE.md (Conventions)
+
+- Plan: fisheye needs undistort (Rust) (p.11); Where Rust genuinely earns its place: the camera undistort (the OV5640 is a fisheye) (p.10)
+- Finding: No fetched source says the Mirror's camera image must be undistorted for pose landmarking, segmentation or the garment overlay. The upstream camera docs give no field-of-view or distortion data (FUP3-41), and MediaPipe's model card and pages state no lens requirement (FUP3-43). Only the fisheye lens itself has a source (the teardown, DEV-06). Whether undistortion is needed, and whether a WebGL shader would be enough, has to be measured on the unit in Phase 4 rather than assumed in the stack table.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Searched: lulu-mirror-software-only camera/README.md and docs/STATUS.md, the MediaPipe pose and segmenter pages, and the Lite model card.
+
+- **Verifier:** upheld (medium confidence).
+  Source: https://github.com/Onemoremichael/lulu-mirror-software-only/blob/main/camera/README.md
+
+  > "The RevP21 board has one fixed-focus OV5640 front camera." README.md, docs/STATUS.md and camera/README.md have zero hits for fisheye, field of view, FOV, distort, calibrat or lens. The MediaPipe image_segmenter and pose_landmarker pages fetched here mention no fisheye, distortion or lens requirement. The plan's "fisheye needs undistort (Rust)" (p.11) cites no source for the need.
+
+### FUP3-40
+
+**Camera quirks reported upstream** · pdf-claim · status `confirmed` · impact `plan-detail` · plan pp. 11, 24 · affects: Hardware table (Camera row, p.11), Phase 4, Risks (Camera access)
+
+- Plan: brightness/startup quirks reported (p.11); Preview, photos, and software-encoded video are reported working on a research image with brightness/startup limits (p.24)
+- Finding: The upstream camera README confirms the quirks and adds a number. On the research image the camera was dark and noisy, sometimes failed to start, and software recording ran at about 23 fps rather than a guaranteed 30. Phase 4's measured overlay fps may therefore be capped by the camera, below the plan's '1080p30 cap'. The README also says image quality, repeated startup, rotation and A/V sync still need physical acceptance on the new image.
+- Source (1-primary): https://github.com/Onemoremichael/lulu-mirror-software-only/blob/main/camera/README.md
+- Quote:
+
+  > The original research camera was dark/noisy and sometimes failed to start; software recording was roughly 23 fps rather than guaranteed 30 fps. ... Image quality, repeated startup, photo/video rotation and A/V sync need physical acceptance on the new image before the camera is called ready.
+
+- Note: Repo pushed 2026-10-21; GitHub detects no license. The README mentions checks that 'passed on October 20'. docs/STATUS.md: 'Research image usable with dark/noisy image and intermittent startup limitations'.
+
+### FUP3-41
+
+**Upstream supplies no lens calibration data** · gap-question · status `answered` · impact `plan-changing` · plan pp. 10, 11 · affects: Phase 4, Track C
+
+- Plan: fisheye needs undistort (Rust)
+- Finding: The upstream project supplies no lens calibration. Its camera README describes the module only as 'one fixed-focus OV5640 front camera', and its camera patches cover sensor and ISP compatibility, metadata, rotation and video packing. The 'mount-correction' patch changes the reported orientation (front mount 0), not lens geometry. A search of the README and STATUS for fisheye, field of view, distortion, calibration and lens found nothing. Undistortion would therefore need calibration captured on the unit (FUP3-42), a Phase 4 task the plan does not have.
+- Source (1-primary): https://github.com/Onemoremichael/lulu-mirror-software-only/blob/main/camera/README.md
+- Quote:
+
+  > The RevP21 board has one fixed-focus OV5640 front camera.
+
+- Note: camera/mirror-camera-mount-correction.patch: '// User confirmed the 270-degree preview was upside down. With // portrait Display rotation 3, front mount 0 yields preview 90.' The field of view and sample frames the brief suggested looking for are not in camera/README.md or docs/STATUS.md.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://github.com/Onemoremichael/lulu-mirror-software-only/blob/main/camera/README.md
+
+  > "The RevP21 board has one fixed-focus OV5640 front camera." camera/mirror-camera-mount-correction.patch: "-        info->orientation = 180; ... +        info->orientation = 0; +        ALOGI("Mirror camera metadata: front, mount 0");". No lens or FOV terms appear in README, STATUS or the camera README.
+
+### FUP3-42
+
+**Fisheye calibration needs captures from the unit** · gap-question · status `answered` · impact `plan-changing` · plan pp. 8, 11 · affects: Phase 4, Track C, Risks
+
+- Plan: fisheye needs undistort (Rust) (p.11); Track C develops against a laptop webcam and the same vision interface it will expose on-device. (p.8)
+- Finding: Fisheye undistortion needs a camera matrix K and distortion coefficients D. OpenCV estimates them with cv::fisheye::calibrate from views of a known calibration pattern (the pattern's points and their detected image points), and cv::fisheye::undistortImage then applies them. For the Mirror that means capturing pattern views through the unit's own camera, and no phase includes that step. A laptop webcam has a different lens, so Track C's Mac results will not reflect the unit's distortion unless recorded frames from the unit are used.
+- Source (1-primary): https://github.com/opencv/opencv/blob/4.x/modules/calib3d/include/opencv2/calib3d.hpp
+- Quote:
+
+  > /** @brief Performs camera calibration @param objectPoints vector of vectors of calibration pattern points in the calibration pattern coordinate space. @param imagePoints vector of vectors of the projections of calibration pattern points. ... @param K Output 3x3 floating-point camera intrinsic matrix ... @param D Output vector of distortion coefficients ... /** @brief Transforms an image to compensate for fisheye lens distortion.
+
+- Note: docs.opencv.org returned HTTP 403 to WebFetch, so the same doxygen text was read from the 4.x header. The repo's default branch is now 5.x.
+
+- **Verifier:** upheld (high confidence).
+  Source: https://github.com/opencv/opencv/blob/4.x/modules/calib3d/include/opencv2/calib3d.hpp
+
+  > "/** @brief Performs camera calibration ... @param objectPoints vector of vectors of calibration pattern points in the calibration pattern coordinate space. @param imagePoints vector of vectors of the projections of calibration pattern points. ... @param K Output 3x3 floating-point camera intrinsic matrix" ... "@param D Output vector of distortion coefficients" ... "/** @brief Transforms an image to compensate for fisheye lens distortion." The word 'calibrat' appears nowhere in the 27-page plan.
+
+### FUP3-43
+
+**MediaPipe pose input assumptions** · gap-question · status `answered` · impact `plan-detail` · plan pp. 11, 14 · affects: Phase 4, Track C
+
+- Plan: fisheye needs undistort (Rust)
+- Finding: The Lite pose model card says its training images were 'captured via back-facing smartphone cameras'. It scopes the model to single-person fitness and lists multiple people, subjects more than 4 m away and a hidden head as out of scope. It says nothing about lens type, field of view or distortion, and Google's pose page names only rotation, resizing, normalisation and colour conversion as preprocessing. No source says fisheye input must be rectified, so Phase 4 should test raw against rectified frames on the unit at the Closet's framing.
+- Source (1-primary): https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Lite
+- Quote:
+
+  > Real-world consented in-the-wild AR images (30K) and fitness pose datasets (85K). ... captured via back-facing smartphone cameras. ... Real-time 3D full-body pose estimation for single-person fitness. ... Multiple people in the same frame, individuals > 4 meters (14 ft) from the camera, or frames where the head is not visible.
+
+- Note: Pose landmarker page (developers.google.com): 'Processing includes image rotation, resizing, normalization, and color space conversion.'
+
+### FUP3-44
+
+**Rust's Android targets and NDK policy** · gap-question · status `answered` · impact `plan-detail` · plan pp. 10, 23 · affects: Phase 0 (native/rust scaffold), Languages and the lean stack (Rust row), Track C
+
+- Plan: Image undistort, frame pipeline, local device agent; compiled to WASM for the browser or JNI for Android
+- Finding: Rust supports Android at tier 2, including aarch64-linux-android, armv7-linux-androideabi and thumbv7neon-linux-androideabi. It builds against the most recent LTS NDK and by default supports every API level that NDK supports, so a Rust library for API 23 can be built while the NDK still covers 23 (FUP3-45). The right target depends on the unit's ABI, which the plan lists as unknown. The page does not cover cargo usage or JNI/cdylib loading.
+- Source (1-primary): https://doc.rust-lang.org/rustc/platform-support/android.html
+- Quote:
+
+  > Rust will support the most recent Long Term Support (LTS) Android Native Development Kit (NDK). ... By default Rust will support all API levels supported by the NDK, but a higher minimum API level may be required if deemed necessary. ... aarch64-linux-android ... armv7-linux-androideabi
+
+### FUP3-45
+
+**The NDK still supports API 23** · gap-question · status `answered` · impact `plan-detail` · plan pp. 10 · affects: Phase 0 (pin toolchains), Phase 2 (glass-host), native/rust
+
+- Plan: Image undistort, frame pipeline, local device agent; compiled to WASM for the browser or JNI for Android
+- Finding: The NDK Compatibility wiki lists each dropped API level with the last NDK that supported it. The newest entry is API 19 (KitKat, last in r25), and APIs 21 to 23 are not listed, so the NDK still targets Android 6 (API 23). The downloads page names r30 (30.0.16248370) as the latest LTS. No fetched page states r30's minimum API outright, so Phase 0 should pin the NDK version alongside the other toolchains.
+- Source (1-primary): https://github.com/android/ndk/wiki/Compatibility
+- Quote:
+
+  > The table below describes API levels that are no longer supported, and the last NDK that supported that release. ... API 19 (KitKat) ... r25
+
+- Note: developer.android.com/ndk/downloads: '## Latest LTS Version (r30)', ndkVersion "30.0.16248370", plus a pre-release r31 beta 1. A date of 'April 28, 2026' appears on that page, but not next to any release.
+
+### FUP3-46
+
+**How a Rust 'local device agent' would run on the unit** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 10 · affects: Phase 0 (scaffold), CLAUDE.md (Commands: pnpm wasm; Tracks: native/rust), Languages and the lean stack, Track B (glass-host)
+
+- Plan: a small, robust local device agent / compiled to WASM for the browser or JNI for Android
+- Finding: No fetched source settles how a Rust 'local device agent' would run on a non-root Android 6 unit: as a library inside glass-host via JNI, or as a separate process with its own launch and supervision. The Rust platform page covers targets but not JNI or cdylib loading, and no source in the plan describes a native daemon on this unit. Before Phase 0, the owner must decide whether the agent's duties belong in the Kotlin glass-host instead. That decides whether native/rust, wasm-pack and pnpm wasm go into the scaffold.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Needs an owner decision.
+
+- **Verifier:** upheld (medium confidence).
+  Source: https://doc.rust-lang.org/rustc/platform-support/android.html
+
+  > Rust Android page: "By default Rust will support all API levels supported by the NDK, but a higher minimum API level may be required if deemed necessary." It has no JNI or cdylib text. Plan p.10: "Perf-critical native | Rust | Image undistort, frame pipeline, local device agent; compiled to WASM for the browser or JNI for Android". p.7: "native/ rust/ # perf-critical: image pipeline, local device agent". The plan never says whether the agent is an in-process library or a separate process.
+
+### FUP3-47
+
+**Rust assigned before any profiling** · gap-question · status `unanswered` · impact `plan-changing` · plan pp. 9, 10, 22, 23 · affects: Engineering principles, Languages and the lean stack, CLAUDE.md (Conventions, Commands), Phase 0
+
+- Plan: Native code (Rust) enters only when a profiled bottleneck justifies it, not by default. (p.9) vs Where Rust genuinely earns its place: the camera undistort ..., the per-frame image pipeline ..., and a small, robust local device agent. (p.10); Rust only for profiled hot paths (camera undistort, frame pipeline). (p.23)
+- Finding: The plan contradicts itself. Its principles admit Rust only after a profiler names a bottleneck (pp.9, 22), yet the stack table and CLAUDE.md assign Rust to undistortion, the frame pipeline and a device agent before any profile exists. Undistortion itself is not shown to be needed (FUP3-39). The owner must either keep native/rust out of the Phase 0 scaffold until a Phase 4 profile justifies it, or record a deliberate exception.
+- Source (none): (none)
+- Quote:
+
+  > (none)
+
+- Note: Plan-internal; needs an owner decision.
+
+- **Verifier:** upheld (medium confidence).
+  Source: docs/build-plan.pdf (pp.7, 9, 10, 22, 23)
+
+  > p.9: "Native code (Rust) enters only when a profiled bottleneck justifies it, not by default." p.22: "no native code until a profiler names the bottleneck". Against these, p.10: "Where Rust genuinely earns its place: the camera undistort (the OV5640 is a fisheye), the per-frame image pipeline feeding the overlay, and a small, robust local device agent." p.7 scaffold: "native/ rust/". p.23: "`pnpm wasm` build native/rust to WASM". The CLAUDE.md line itself reads "Rust only for profiled hot paths (camera undistort, frame pipeline)."
+
+### FUP3-48
+
+**'2015 quad-A53': the Snapdragon 410 announcement** · pdf-claim · status `contradicted` · impact `plan-changing` · plan pp. 24 · affects: Risks, Sources
+
+- Plan: GeckoView plus a React UI on a 2015 quad-A53 is the biggest open performance question.
+- Finding: Qualcomm introduced the base Snapdragon 410 on Dec 8, 2013, as 64-bit capable with an Adreno 306 GPU, with sampling expected in the first half of 2014 and devices in the second half. The embedded 410E followed in 2016 (FUP3-49). Neither date is 2015.
+- Source (1-primary): https://www.qualcomm.com/news/releases/2013/12/qualcomm-technologies-introduces-snapdragon-410-chipset-integrated-4g-lte
+- Quote:
+
+  > Dec 8, 2013 ... Qualcomm Technologies Introduces Snapdragon 410 Chipset with Integrated 4G LTE World Mode for High-Volume Smartphones ... They feature processors that are 64-bit capable along with superior graphics performance with the Adreno 306 GPU
+
+- Note: The page is dated Dec 8, 2013 (search snippets said Dec 9). The fix is a wording change in Risks; no decision depends on the year.
+
+- **Verifier:** not upheld (medium confidence). The substance is confirmed, but the date is a day off. The archived official Qualcomm release (Wayback capture of qualcomm.com/news/releases/2013/12/09/...) shows 'Official Release Timestamp: December 09, 2013', not Dec 8. The live qualcomm.com page returned only a script shell, so 'Dec 8, 2013' could not be confirmed. Confirmed: 64-bit capable, Adreno 306 GPU, sampling in 1H 2014, commercial devices in 2H 2014, and the 410E in 2016 (CNX, Sep 29, 2016). Note that the CNX article the plan itself cites ties the 2025 end date to the mobile 410's availability, which implies a 2015 baseline. The plan's '2015' is therefore loose (announced 2013, shipped 2014) rather than flatly contradicted.
+  Source: https://web.archive.org/web/20160927131742/https://www.qualcomm.com/news/releases/2013/12/09/qualcomm-technologies-introduces-snapdragon-410-chipset-integrated-4g-lte
+
+  > "They feature processors that are 64-bit capable along with superior graphics performance with the Adreno 306 GPU ... The Snapdragon 410 processor is anticipated to begin sampling in the first half of 2014 and expected to be in commercial devices in the second half of 2014." ... "Official Release Timestamp: December 09, 2013"
+
+### FUP3-49
+
+**'2015 quad-A53': the Snapdragon 410E launch** · pdf-claim · status `contradicted` · impact `plan-changing` · plan pp. 24 · affects: Risks, Hardware table
+
+- Plan: GeckoView plus a React UI on a 2015 quad-A53 is the biggest open performance question.
+- Finding: CNX Software's article on the 410E (APQ8016E) is dated Sep 29, 2016 and describes a quad Cortex-A53 at up to 1.2GHz. It also gave a 10-year availability window 'until 2025', which has now passed. 'A 2015 quad-A53' fits neither the 410 nor the 410E. The plan should say 'a quad-A53 SoC from 2013 (410) / 2016 (410E)' or drop the year.
+- Source (2-independent-technical): https://www.cnx-software.com/2016/09/29/qualcomm-is-finally-open-for-business-with-snapdragon-410e-and-600e-processors-for-embedded-iot-applications/
+- Quote:
+
+  > Posted on September 29, 2016 ... CPU – Quad ARM Cortex A53 @ up to 1.2GHz per core with both 32-bit and 64-bit support ... with long term availability for 10 years, i.e. until 2025
+
+- Note: Article posted 2016-09-29. The 410E's current availability was not checked. The fix is a wording change.
+
+- **Verifier:** not upheld (medium confidence). The article's facts are confirmed: posted September 29, 2016; '410E (APQ 8016E) ... Quad ARM Cortex A53 @ up to 1.2GHz'; and 'until 2025', a date that has now passed. But the researcher's quote stops mid-sentence. It continues 'until 2025 based on available of Snapdragon 410 mobile version', so CNX counts the 10-year window from the mobile 410's availability. That puts the baseline at 2015 (2025 minus 10). The plan's own cited source therefore supports '2015' as an availability year for the mobile 410, so the plan's phrase is loose, not contradicted. The precise dates are: announced Dec 2013, devices 2H 2014, 410E 2016. Rewording to 'announced 2013 (410E: 2016)' or dropping the year is still reasonable.
+  Source: https://www.cnx-software.com/2016/09/29/qualcomm-is-finally-open-for-business-with-snapdragon-410e-and-600e-processors-for-embedded-iot-applications/
+
+  > "Posted on September 29, 2016 ... with long term availability for 10 years, i.e. until 2025 based on available of Snapdragon 410 mobile version. Snapdragon 410E (APQ 8016E) specifications: CPU – Quad ARM Cortex A53 @ up to 1.2GHz per core with both 32-bit and 64-bit s[upport]"
+
+### FUP3-50
+
+**'Established as not feasible on this chip'** · pdf-claim · status `partly-confirmed` · impact `plan-detail` · plan pp. 14, 24 · affects: Risks, Decisions table (Try-on realism), The Closet try-on (Tier 2 row)
+
+- Plan: Real-time photoreal try-on on-device. Established as not feasible on this chip. Treat Tier 2 as cloud/hybrid only. (p.24); Not local on this chip (p.14)
+- Finding: The conclusion holds by inference, but 'established' overstates it: no fetched source tests photoreal try-on on the Snapdragon 410E. The closest vendor evidence is Qualcomm's Feb 2023 demo, where the flagship Snapdragon 8 Gen 2 took 'under 15 seconds' to generate one 512x512 Stable Diffusion image (over 1 billion parameters, 20 steps). Real-time diffusion-class rendering on a quad-A53 with an Adreno 306 is therefore far out of reach. The plan should state this as a cited inference, not as established fact.
+- Source (1-primary): https://www.qualcomm.com/news/onq/2023/02/worlds-first-on-device-demonstration-of-stable-diffusion-on-android
+- Quote:
+
+  > running Stable Diffusion on a smartphone under 15 seconds for 20 inference steps to generate a 512x512 pixel image ... At over 1 billion parameters,
+
+- Note: Post dated Feb 23, 2023; the phone was 'powered by Snapdragon 8 Gen 2 Mobile Platform.' The comparison with the 410E is my inference. Runtimes for GAN-style VITON-HD were not checked.
+
+### FUP3-51
+
+**'Seconds per frame' for Tier 2** · pdf-claim · status `confirmed` · impact `plan-detail` · plan pp. 14 · affects: The Closet try-on (Tier 2 row), Phase 5
+
+- Plan: Seconds per frame, or cloud GPU + bandwidth + a privacy tradeoff
+- Finding: FASHN's own docs give about 5 s per image in performance mode, 8 s in balanced and 12 to 17 s in quality for hosted single-image try-on. 'Seconds per frame' is therefore right for a Tier 2 render: it cannot be live, and it suits the plan's capture-one-frame hybrid. The privacy side is covered in FUP3-36.
+- Source (1-primary): https://docs.fashn.ai/api-reference/tryon-v1-6
+- Quote:
+
+  > About 5 seconds ... About 8 seconds ... About 12–17 seconds, depending on the input resolution
+
+- Note: The page's mode names are performance, balanced and quality.
+
+### FUP3-52
+
+**The lululemon/Peloton link behind the CLAUDE.md boundary** · pdf-claim · status `confirmed` · impact `plan-detail` · plan pp. 5, 22 · affects: CLAUDE.md, Device access and the ownership frame (p.5)
+
+- Plan: This is right-to-repair on hardware the owner possesses. Do not attempt to reach any lululemon/Peloton service.
+- Finding: lululemon's Sep 27, 2023 release confirms the link. Peloton became the exclusive digital fitness content provider for lululemon Studio, and its content was 'updated on a weekly basis on the Studio device', so naming Peloton in the boundary has a source. The same release said lululemon would stop selling the Mirror but 'continue to provide ongoing service and support for Mirror devices'. No later end-of-service notice was found (see notFound), so the plan's 'dead servers' premise (p.5) has no source in this lens. The boundary is a policy choice and stands either way.
+- Source (1-primary): https://corporate.lululemon.com/media/press-releases/2023/09-27-2023-211026323
+- Quote:
+
+  > as Peloton becomes the exclusive provider of digital fitness content to lululemon Studio Members. ... Peloton content will be updated on a weekly basis on the Studio device and companion app, ... lululemon intends to discontinue selling the lululemon Studio Mirror before the end of the year ... and will continue to provide ongoing service and support for Mirror devices.
+
+- Note: Release dated Sep 27, 2023.
+
+### Not found (followup-3)
+
+- Any measurement or vendor statement of GeckoView/Firefox WebRender or WebGL2 behaviour on an actual Adreno 306 (MSM8916/APQ8016) device under Android 6 (looked: Gecko source at FIREFOX_143_0_4_RELEASE: widget/android/GfxInfo.cpp, gfx/wr/webrender/src/device/gl.rs, gfx/gl/GLContext.cpp, dom/canvas/WebGL2Context.cpp, gfx/thebes/gfxPlatform.cpp (these hold source rules only, no device data))
+- Pose or segmentation fps/latency for the Snapdragon 410E / Adreno 306, or for MediaPipe's web (WASM) runtime on any low-end Android device; also the latency table that used to be on the pose landmarker page (looked: developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker and image_segmenter; huggingface.co/litert-community/MediaPipe-PoseLandmarker-Lite)
+- Field of view, intrinsics, distortion coefficients or sample frames for the Mirror's OV5640 lens (looked: Onemoremichael/lulu-mirror-software-only: camera/README.md, the camera lines in docs/STATUS.md, camera/mirror-camera-mount-correction.patch, and a tree grep for camera/calib/fov/sample)
+- A lululemon Studio / Mirror end-of-service or server-shutdown notice that would support the plan's 'dead servers' (looked: Two web searches (results covered only 2023); the corporate.lululemon.com release of 2023-09-27, which promises continued support)
+- Launch stage, official per-image price and data-use terms for Vertex AI virtual-try-on-001 (looked: docs.cloud.google.com generate-virtual-try-on-images and models/imagen/virtual-try-on-001; cloud.google.com/vertex-ai/generative-ai/pricing (the fetch returned no pricing table))
+- FASHN commercial-use terms / terms of service (looked: docs.fashn.ai/api-reference/tryon-v1-6 (says only 'designed for ethical virtual try-on applications'); the terms page was not fetched)
+- Mapping of GeckoView AAR 143.0.20251003115653 to a specific Firefox release tag (looked: mozilla-firefox/firefox tags (FIREFOX_143_0_RELEASE and FIREFOX_143_0_4_RELEASE both exist); no fetched page states the mapping)
+- A source dating the Mirror's quad-A53 SoC to 2015 (looked: Qualcomm's 2013 Snapdragon 410 release; CNX's 2016-09-29 410E article; Qualcomm's APQ8016E product page (undated))
+- A test of photoreal try-on (diffusion or VITON-HD) on a Snapdragon 410E, and VITON-HD's per-image runtime (looked: Qualcomm OnQ Stable Diffusion post (Snapdragon 8 Gen 2 only); FASHN docs (cloud only))
+- How a Rust native agent or daemon is launched and supervised on non-root Android 6, and Rust's own JNI/cdylib guidance (looked: doc.rust-lang.org/rustc/platform-support/android.html; the NDK Compatibility wiki; the NDK downloads page)
+- WooCommerce webhook topics (e.g., order.created) and how the Store API checkout takes payment (looked: developer.woocommerce.com/docs/apis/store-api/ (payment not described); WooCommerce REST API webhook docs not fetched)
+- Whether about:support renders inside a third-party GeckoView app, and whether dumpsys gfxinfo captures frames Gecko composites itself (looked: Gecko source (nsAboutRedirector.cpp, Troubleshoot.sys.mjs); developer.android.com/tools/dumpsys (states neither))
+- The current desktop Firefox stable version as of 2026-12-07, from a Mozilla page (looked: Not fetched; Playwright v1.65.0 (2026-11-05) bundles Firefox 159.0, which was used only as a stand-in)

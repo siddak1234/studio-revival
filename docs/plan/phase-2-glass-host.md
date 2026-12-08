@@ -48,6 +48,13 @@ Details, URLs and quotes: [docs/research/findings.md](../research/findings.md).
 - **Camera.** Upstream's Home, an ordinary APK made HOME on stock, opens the camera through the legacy `android.hardware.Camera` API at 160x120; the CAMERA permission has to be granted without a touchscreen (`adb install -r -g` or `pm grant`). Neither upstream project reports an app capturing above 160x120 on stock firmware after the launcher is replaced. ([DEV-38](../research/findings.md#dev-38))
 - **Memory:** 1 GB of RAM and a 128 MB per-app heap, as reported upstream. ([DEV-25](../research/findings.md#dev-25))
 
+**From the follow-up round**
+
+- **Prove camera capture in this phase.** No gate opens the camera from our app before Phase 4: Phase 1 is read-only and this phase loads a placeholder page. Upstream's capture on stock uses the smallest preview size and the lowest frame rate. The finding suggests a capture check in this gate (GeckoView capture in glass-host at the Closet's target size, fps logged) to surface the limit early. ([FUP1-08](../research/findings.md#fup1-08))
+- **HTTPS trust on Android 6.** Android before 7.1.1 does not trust Let's Encrypt's ISRG Root X1, and the cross-sign that kept such devices working was retired in 2024. api.weather.gov's chain ends at ISRG Root X1, so direct HTTPS to NWS from glass-host or from the system WebView fails, and an updated WebView still checks certificates with Android's verifier. GeckoView has its own verifier. The OTA host's certificate faces the same question. ([FUP2-29](../research/findings.md#fup2-29) with its verifier note, [FUP2-31](../research/findings.md#fup2-31), [FUP2-34](../research/findings.md#fup2-34))
+- **Silent install and the single device owner.** On API 23 a non-root app installs silently only as device owner, enrolled with `adb shell dpm set-device-owner`. Android 6.0.1 allows one device owner, and enrollment needs a unit with no accounts and no extra users, so glass-host's updater and upstream's supervisor cannot both hold it; the choice has to be made before this phase's provisioning. ([FUP1-34](../research/findings.md#fup1-34), [FUP1-35](../research/findings.md#fup1-35))
+- **The promised speed check.** The decisions table says a Phase 2 speed measurement settles the engine choice, but this gate tests only full-screen rendering and surviving a reboot. ([FUP3-22](../research/findings.md#fup3-22))
+
 ## Not settled by the plan
 
 - **What "speed" is measured here, and against what number.** The plan sets "Target 60fps for the home view" (p. 22), which Phase 3 checks; it names no measure or threshold for Phase 2.
