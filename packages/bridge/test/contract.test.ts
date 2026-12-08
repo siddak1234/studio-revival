@@ -78,6 +78,12 @@ describe('glass.schema.json', () => {
       args: { level: 0.4 },
     },
     { kind: 'response', id: '6', ok: false, error: { code: 'denied', message: 'not in manifest' } },
+    {
+      kind: 'response',
+      id: '7',
+      ok: false,
+      error: { code: 'internal', message: 'x'.repeat(1024) },
+    },
     { kind: 'event', topic: 'control', data: { action: 'select' } },
     { kind: 'event', topic: 'control', data: { action: 'openApp', app: 'closet' } },
     { kind: 'event', topic: 'speaker', data: { level: 0.5 } },
@@ -129,6 +135,15 @@ describe('glass.schema.json', () => {
       'a density of 0',
     ],
     [{ kind: 'denied', reason: 'bad-token' }, "a refusal reason of the Control protocol's"],
+    [
+      {
+        kind: 'response',
+        id: '1',
+        ok: false,
+        error: { code: 'internal', message: 'x'.repeat(1025) },
+      },
+      'an error message over 1024 characters',
+    ],
     [
       { kind: 'event', topic: 'control', data: { action: 'openApp', app: 'photos' } },
       'open Photos',
@@ -324,6 +339,53 @@ describe('CapabilityClient when the connection ends or the host misbehaves', () 
     expect(error).toMatchObject({ reason: 'version' })
   })
 
+  it('closes the socket when connect fails, so a retry leaves nothing open', async () => {
+    const [ui, host] = memoryPair()
+    let closed = false
+    host.onClose(() => {
+      closed = true
+    })
+    await expect(CapabilityClient.connect(ui, 'clock', 10)).rejects.toThrow('did not answer hello')
+    await tick()
+    expect(closed).toBe(true)
+    // A welcome that arrives after the timeout reaches nobody: the socket is gone.
+    host.send({ kind: 'welcome', version: 1 })
+    await tick()
+  })
+
+  it('closes the socket when the host refuses the hello', async () => {
+    const [ui, host] = memoryPair()
+    let closed = false
+    host.onClose(() => {
+      closed = true
+    })
+    host.onMessage(() => host.send({ kind: 'denied', reason: 'invalid' }))
+    await expect(CapabilityClient.connect(ui, 'clock')).rejects.toBeInstanceOf(
+      CapabilityDeniedError,
+    )
+    await tick()
+    expect(closed).toBe(true)
+  })
+
+  it.each([
+    ['no result', {}],
+    ['a null result', { result: null }],
+    ['a number', { result: 7 }],
+    ['an array', { result: [] }],
+  ])('rejects a success with %s as internal, and a helper rejects too', async (_name, extra) => {
+    const [ui, host] = memoryPair()
+    host.onMessage((raw) => {
+      const message = raw as { kind: string; id?: string; capability?: string; op?: string }
+      if (message.kind === 'hello') host.send({ kind: 'welcome', version: 1 })
+      if (message.kind !== 'request') return
+      const { id, capability, op } = message
+      host.send({ kind: 'response', id, ok: true, capability, op, ...extra })
+    })
+    const client = await CapabilityClient.connect(ui, 'clock')
+    await expect(client.display.info()).rejects.toMatchObject({ code: 'internal' })
+    await expect(client.storage.get('k')).rejects.toMatchObject({ code: 'internal' })
+  })
+
   it('rejects connect when the host never answers, or closes before welcome', async () => {
     const [silent] = memoryPair()
     await expect(CapabilityClient.connect(silent, 'clock', 10)).rejects.toThrow(
@@ -336,32 +398,55 @@ describe('CapabilityClient when the connection ends or the host misbehaves', () 
 })
 
 describe('ControlClient when the session ends', () => {
-  it('ends on a refusal after welcome, gives its reason, and then refuses to send', async () => {
+  it('says so once when the connection ends, and then refuses to send', async () => {
     const [remote, host] = memoryPair()
     welcoming(host)
     const client = await ControlClient.connect(remote, 'token')
-    const reasons: unknown[] = []
-    client.onClose((reason) => reasons.push(reason))
-    host.send({ kind: 'denied', reason: 'not-paired' })
+    let closes = 0
+    client.onClose(() => closes++)
+    host.close()
     await tick()
-    expect(reasons).toEqual(['not-paired'])
+    expect(closes).toBe(1)
     expect(() => client.send({ action: 'select' })).toThrow('not connected')
   })
 
-  it('reports a connection that ends with no reason', async () => {
+  it('ignores a refusal after welcome, which the contract never sends', async () => {
     const [remote, host] = memoryPair()
+    const received: unknown[] = []
     welcoming(host)
+    host.onMessage((message) => received.push(message))
     const client = await ControlClient.connect(remote, 'token')
-    const reasons: unknown[] = []
-    client.onClose((reason) => reasons.push(reason))
-    host.close()
+    let closes = 0
+    client.onClose(() => closes++)
+    host.send({ kind: 'denied', reason: 'not-paired' })
     await tick()
-    expect(reasons).toEqual([null])
+    client.send({ action: 'select' })
+    await tick()
+    expect(closes).toBe(0)
+    expect(received.at(-1)).toEqual({ kind: 'input', input: { action: 'select' } })
   })
 
-  it('rejects connect when the mirror never answers', async () => {
-    const [silent] = memoryPair()
-    await expect(ControlClient.connect(silent, 'token', 10)).rejects.toThrow('did not answer hello')
+  it('rejects connect when the mirror never answers, and closes the socket', async () => {
+    const [remote, host] = memoryPair()
+    let closed = false
+    host.onClose(() => {
+      closed = true
+    })
+    await expect(ControlClient.connect(remote, 'token', 10)).rejects.toThrow('did not answer hello')
+    await tick()
+    expect(closed).toBe(true)
+  })
+
+  it('closes the socket when the mirror refuses the hello', async () => {
+    const [remote, host] = memoryPair()
+    let closed = false
+    host.onClose(() => {
+      closed = true
+    })
+    host.onMessage(() => host.send({ kind: 'denied', reason: 'bad-token' }))
+    await expect(ControlClient.connect(remote, 'wrong')).rejects.toBeInstanceOf(ControlDeniedError)
+    await tick()
+    expect(closed).toBe(true)
   })
 })
 

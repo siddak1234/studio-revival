@@ -107,7 +107,8 @@ export class CapabilityClient {
   /**
    * Says hello for `app` and resolves once the host answers with welcome. Rejects with
    * CapabilityDeniedError if the host refuses the hello, and with an Error if the connection
-   * ends or the host does not answer within `timeoutMs`.
+   * ends or the host does not answer within `timeoutMs`. It owns `transport` until then: when it
+   * rejects, the transport is closed.
    */
   static connect(transport: Transport, app: string, timeoutMs = 5000): Promise<CapabilityClient> {
     return new Promise((resolve, reject) => {
@@ -116,33 +117,39 @@ export class CapabilityClient {
         offMessage()
         offClose()
       }
+      const fail = (error: Error) => {
+        done()
+        transport.close()
+        reject(error)
+      }
       const offMessage = transport.onMessage((raw) => {
         const message = asIncoming(raw)
         if (message.kind === 'welcome') {
           done()
           resolve(new CapabilityClient(transport, app))
         } else if (message.kind === 'denied') {
-          done()
-          reject(new CapabilityDeniedError(message.reason === 'version' ? 'version' : 'invalid'))
+          fail(new CapabilityDeniedError(message.reason === 'version' ? 'version' : 'invalid'))
         }
       })
-      const offClose = transport.onClose(() => {
-        done()
-        reject(new Error('the capability host closed the connection before welcome'))
-      })
-      const timer = setTimeout(() => {
-        done()
-        reject(new Error('the capability host did not answer hello'))
-      }, timeoutMs)
+      const offClose = transport.onClose(() =>
+        fail(new Error('the capability host closed the connection before welcome')),
+      )
+      const timer = setTimeout(
+        () => fail(new Error('the capability host did not answer hello')),
+        timeoutMs,
+      )
       const hello: CapabilityHello = { kind: 'hello', protocol: 'capability', version: 1, app }
       transport.send(hello)
     })
   }
 
   /**
-   * Sends one request; resolves with its result or rejects with a CapabilityError. An answer
-   * that echoes another capability or op than the request's, or that is malformed, is rejected
-   * as `internal`; a call the connection's end cuts off, or made after it, as `unavailable`.
+   * Sends one request; resolves with its result or rejects with a CapabilityError. The client
+   * checks each answer's envelope: an answer that echoes another capability or op than the
+   * request's, a success without a result object, or a failure without a known error code is
+   * rejected as `internal`. The result's own fields are not checked here; the hosts' conformance
+   * tests check them against glass.schema.json. A call the connection's end cuts off, or made
+   * after it, is rejected as `unavailable`.
    */
   call<C extends CapabilityCall>(call: C): Promise<CapabilityResult<C>> {
     if (this.#closed) {
@@ -264,7 +271,19 @@ export class CapabilityClient {
         message.capability === pending.capability &&
         message.op === pending.op
       ) {
-        pending.resolve(message.result)
+        // Every result in the contract is an object; anything else would reach the caller
+        // typed as one.
+        const { result } = message
+        if (typeof result === 'object' && result !== null && !Array.isArray(result)) {
+          pending.resolve(result)
+        } else {
+          pending.reject(
+            new CapabilityError(
+              'internal',
+              `the host answered ${pending.capability}.${pending.op} without a result object`,
+            ),
+          )
+        }
       } else {
         pending.reject(
           new CapabilityError(

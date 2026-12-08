@@ -16,6 +16,7 @@ import {
   isCapabilityMessage,
   isControlMessage,
   type MockHost,
+  withinLimit,
 } from '../mock/host.ts'
 import { DEV_PAIRING_TOKEN } from '../shared.ts'
 
@@ -120,6 +121,9 @@ describe('mock Capability API', () => {
     [{ kind: 'hello', protocol: 'capability', version: 2, app: 'clock' }, 'version'],
     [{ kind: 'hello', protocol: 'capability', version: 1, app: 'Clock!' }, 'invalid'],
     [{ kind: 'hello', protocol: 'capability', version: 1 }, 'invalid'],
+    [{ kind: 'hello', protocol: 'capability', app: 'clock' }, 'invalid'],
+    [{ kind: 'hello', protocol: 'capability', version: '1', app: 'clock' }, 'invalid'],
+    [{ kind: 'hello', protocol: 'control', version: 2, pairingToken: 'dev' }, 'invalid'],
   ])('refuses the hello %j with %s, then closes the socket', async (hello, reason) => {
     const transport = attach(newHost(), 'ui')
     const replies = inbox(transport)
@@ -173,6 +177,27 @@ describe('mock Capability API', () => {
     list = [{ id: 'clock', label: 'Clock', capabilities: ['display'] }]
     const after = await CapabilityClient.connect(attach(host, 'ui'), 'clock')
     await expect(after.display.info()).resolves.toMatchObject({ width: 1080 })
+  })
+
+  it('answers nothing that is not a request, even with an id', async () => {
+    const host = newHost()
+    const transport = attach(host, 'ui')
+    await CapabilityClient.connect(transport, 'clock')
+    const replies = inbox(transport)
+    transport.send({ id: '7' })
+    transport.send({ kind: 'event', id: '8', topic: 'nope' })
+    transport.send({ kind: 'welcome', id: '9' })
+    await tick()
+    expect(replies).toEqual([])
+  })
+
+  it('keeps a failure message within the contract limit', () => {
+    expect(withinLimit('short')).toBe('short')
+    const long = withinLimit('x'.repeat(5000))
+    expect([...long]).toHaveLength(1024)
+    expect(long.endsWith('…')).toBe(true)
+    // JSON Schema counts characters, not UTF-16 units: an emoji is one.
+    expect([...withinLimit('😀'.repeat(2000))]).toHaveLength(1024)
   })
 
   it('answers a malformed request with invalid', async () => {
@@ -265,6 +290,9 @@ describe('mock Control protocol', () => {
     [{ kind: 'hello', protocol: 'control', version: 1 }, 'bad-token'],
     [{ ...hello, extra: true }, 'invalid'],
     [{ kind: 'hello', protocol: 'capability', version: 1, app: 'home' }, 'invalid'],
+    [{ kind: 'hello', protocol: 'capability', version: 2, app: 'home' }, 'invalid'],
+    [{ kind: 'hello', protocol: 'control', pairingToken: DEV_PAIRING_TOKEN }, 'invalid'],
+    [{ ...hello, version: '1' }, 'invalid'],
     [{ ...hello, version: 2 }, 'version'],
   ])('refuses the hello %j with %s, then closes the socket', async (message, reason) => {
     const transport = attach(newHost(), 'remote')

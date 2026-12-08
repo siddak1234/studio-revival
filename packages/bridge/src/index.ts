@@ -9,5 +9,7 @@ export { CapabilityClient, CapabilityDeniedError, CapabilityError } from './capa
 export type { ControlDeniedReason } from './control-client.ts'
 export { ControlClient, ControlDeniedError } from './control-client.ts'
 export type * from './generated/glass.ts'
+export type { Connected, KeepConnectedOptions } from './reconnect.ts'
+export { keepConnected } from './reconnect.ts'
 export type { Transport } from './transport.ts'
 export { connectWebSocket, memoryPair } from './transport.ts'

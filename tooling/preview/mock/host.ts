@@ -29,6 +29,18 @@ export const isControlMessage = ajv.compile<ControlMessage>({
 const isRequestId = ajv.compile<string>({ $ref: 'glass.schema.json#/$defs/RequestId' })
 const isPairingToken = ajv.compile<string>({ $ref: 'glass.schema.json#/$defs/PairingToken' })
 
+/** The longest error message the contract allows (glass.schema.json, ErrorMessage). */
+const MESSAGE_LIMIT = (schema as { $defs: { ErrorMessage: { maxLength: number } } }).$defs
+  .ErrorMessage.maxLength
+
+/** Shortens a failure's message to the contract's limit, in characters as JSON Schema counts them. */
+export function withinLimit(message: string): string {
+  const characters = [...message]
+  return characters.length <= MESSAGE_LIMIT
+    ? message
+    : `${characters.slice(0, MESSAGE_LIMIT - 1).join('')}…`
+}
+
 /** The request id a Capability API message carries, if the contract would accept it as one. */
 export function requestIdOf(message: unknown): string | null {
   const id = (message as { id?: unknown } | null)?.id
@@ -65,10 +77,26 @@ function answer<R extends CapabilityRequest>(
   return { kind: 'response', id, ok: true, capability, op, result } as CapabilitySuccess
 }
 
-/** Why a Control protocol hello that fails the schema is refused. */
-function controlRefusal(hello: { protocol?: unknown; version?: unknown; pairingToken?: unknown }) {
-  if (hello.version !== 1) return 'version'
+interface RefusedHello {
+  protocol?: unknown
+  version?: unknown
+  pairingToken?: unknown
+}
+
+/** True for a hello that names another version number than 1. */
+const otherVersion = (hello: RefusedHello) =>
+  typeof hello.version === 'number' && hello.version !== 1
+
+/** Why a Capability API hello that fails the schema is refused (glass.schema.json). */
+function capabilityRefusal(hello: RefusedHello) {
+  return hello.protocol === 'capability' && otherVersion(hello) ? 'version' : 'invalid'
+}
+
+/** Why a Control protocol hello that fails the schema is refused (glass.schema.json). */
+function controlRefusal(hello: RefusedHello) {
   if (hello.protocol !== 'control') return 'invalid'
+  if (otherVersion(hello)) return 'version'
+  if (hello.version !== 1) return 'invalid'
   return isPairingToken(hello.pairingToken) ? 'invalid' : 'bad-token'
 }
 
@@ -148,7 +176,12 @@ export function createMockHost(options: MockHostOptions) {
       let app: string | null = null
       let allowed: ReadonlySet<CapabilityName> = new Set()
       const fail = (id: string, code: Failure, message: string) =>
-        connection.send({ kind: 'response', id, ok: false, error: { code, message } })
+        connection.send({
+          kind: 'response',
+          id,
+          ok: false,
+          error: { code, message: withinLimit(message) },
+        })
       const end = () => {
         uis.delete(connection)
         connection.close()
@@ -156,13 +189,14 @@ export function createMockHost(options: MockHostOptions) {
       return {
         receive(message) {
           if (!isCapabilityMessage(message)) {
-            const m = message as { kind?: unknown; version?: unknown } | null
+            const m = message as (RefusedHello & { kind?: unknown }) | null
             if (m?.kind === 'hello') {
-              connection.send({ kind: 'denied', reason: m.version === 1 ? 'invalid' : 'version' })
+              connection.send({ kind: 'denied', reason: capabilityRefusal(m) })
               end()
               return
             }
-            const id = requestIdOf(message)
+            // Only a request is answered (glass.schema.json, CapabilityMessage).
+            const id = m?.kind === 'request' ? requestIdOf(message) : null
             if (id !== null) fail(id, 'invalid', ajv.errorsText(isCapabilityMessage.errors))
             return
           }
@@ -210,7 +244,7 @@ export function createMockHost(options: MockHostOptions) {
       return {
         receive(message) {
           if (!isControlMessage(message)) {
-            const m = message as (Parameters<typeof controlRefusal>[0] & { kind?: unknown }) | null
+            const m = message as (RefusedHello & { kind?: unknown }) | null
             if (m?.kind === 'hello') refuse(controlRefusal(m))
             return
           }

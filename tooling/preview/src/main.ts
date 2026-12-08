@@ -1,4 +1,10 @@
-import { ControlClient, ControlDeniedError, connectWebSocket, type Input } from '@studio/bridge'
+import {
+  ControlClient,
+  ControlDeniedError,
+  connectWebSocket,
+  type Input,
+  keepConnected,
+} from '@studio/bridge'
 import { devPorts } from '@studio/config/dev-ports'
 import { screen } from '@studio/ui/tokens'
 import { DEV_PAIRING_TOKEN } from '../shared.ts'
@@ -10,9 +16,6 @@ const glass = element<HTMLIFrameElement>('glass')
 const status = element<HTMLSpanElement>('status')
 const scaleLabel = element<HTMLSpanElement>('scale')
 const buttons = element<HTMLDivElement>('buttons')
-
-/** How long the dev remote waits before it tries the mock host again. */
-const RETRY_MS = 1000
 
 // The home view, at the panel's native size, talking to this server's mock host.
 const bridge = `ws://${location.host}/ui`
@@ -33,36 +36,26 @@ function showStatus(text: string, connected: boolean) {
 }
 
 let remote: ControlClient | null = null
-let reported = false
 
-/** Pairs with the mock host, and again whenever the connection ends. */
-function connectRemote() {
-  connectWebSocket(`ws://${location.host}/remote`)
-    .then((transport) => ControlClient.connect(transport, DEV_PAIRING_TOKEN))
-    .then(
-      (client) => {
-        remote = client
-        reported = false
-        showStatus('Connected', true)
-        client.onClose((reason) => {
-          remote = null
-          if (reason !== null) return showStatus(`Refused: ${reason}`, false)
-          showStatus('Not connected', false)
-          setTimeout(connectRemote, RETRY_MS)
-        })
-      },
-      (error: unknown) => {
-        if (error instanceof ControlDeniedError)
-          return showStatus(`Refused: ${error.reason}`, false)
-        showStatus('Not connected', false)
-        // One report per outage; the retries stay quiet.
-        if (!reported) console.error('No mock host:', error)
-        reported = true
-        setTimeout(connectRemote, RETRY_MS)
-      },
-    )
-}
-connectRemote()
+// Pairs with the mock host, and again whenever the connection ends; a refused hello stops it.
+keepConnected({
+  connect: async () =>
+    ControlClient.connect(
+      await connectWebSocket(`ws://${location.host}/remote`),
+      DEV_PAIRING_TOKEN,
+    ),
+  connected: (client) => {
+    remote = client
+    showStatus('Connected', true)
+  },
+  disconnected: (error, report) => {
+    remote = null
+    if (error instanceof ControlDeniedError) showStatus(`Refused: ${error.reason}`, false)
+    else showStatus('Not connected', false)
+    if (error !== null && report) console.error('No mock host:', error)
+  },
+  isFinal: (error) => error instanceof ControlDeniedError,
+})
 
 const send = (input: Input) => remote?.send(input)
 

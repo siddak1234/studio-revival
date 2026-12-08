@@ -16,6 +16,13 @@ export type RequestId = string
  */
 export type PairingToken = string
 /**
+ * Human-readable, for logs; a host shortens a longer one.
+ *
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "ErrorMessage".
+ */
+export type ErrorMessage = string
+/**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "Level".
  */
@@ -102,7 +109,7 @@ export type CapabilityMessage =
 export type ControlMessage = ControlHello | ControlInputMessage | Welcome | ControlDenied
 
 /**
- * The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. Framing: every message is one JSON object in one UTF-8 text frame; the host closes a socket that sends a binary frame with code 1003, and the clients close a socket that sends them one. The host gives the page the /ui address as its ?bridge=ws://127.0.0.1:<port>/ui query parameter (Phase 0 choice). This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.
+ * The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. Framing: every message is one JSON object in one UTF-8 text frame; the host closes a socket that sends a binary frame with code 1003, and the clients close a socket that sends them one. The host gives the page the /ui address in its ?bridge= query parameter: ws://127.0.0.1:<port>/ui on the glass (Phase 0 choice). This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.
  */
 export interface GlassContracts {
   [k: string]: unknown
@@ -175,7 +182,7 @@ export interface CapabilityHello {
   app: AppId
 }
 /**
- * The host's answer to a hello it cannot accept; the host then closes the socket. version: the hello names a version this host does not speak. invalid: the hello does not match CapabilityHello, for example a malformed app id.
+ * The host's answer to a hello it cannot accept; the host then closes the socket. version: the hello is for this protocol but names another version number. invalid: any other hello that does not match CapabilityHello, for example another protocol, no version, or a malformed app id.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CapabilityDenied".
@@ -462,7 +469,7 @@ export interface CapabilityFailure {
      * denied: the socket has not said hello, the request names another app than its hello, or that app's manifest does not list the capability (the Capability API gates every access, plan p. 11). unsupported: this host or unit cannot perform the operation. invalid: the request does not match this schema. unavailable: the capability cannot be used now; the client also raises it for a call the connection's end cut off. internal: the host failed while handling the request; the client also raises it for an answer that does not match its request.
      */
     code: 'denied' | 'unsupported' | 'invalid' | 'unavailable' | 'internal'
-    message: string
+    message: ErrorMessage
   }
 }
 /**
@@ -554,7 +561,7 @@ export interface ControlInputMessage {
   input: Input
 }
 /**
- * The host's refusal. To a hello, after which the host closes the socket: version, the hello names a version this host does not speak; bad-token, its pairing token is missing, malformed or wrong; invalid, it does not match ControlHello for another reason. To input: not-paired, the socket has had no welcome.
+ * The host's refusal. To a hello, after which the host closes the socket: version, the hello is for this protocol but names another version number; bad-token, a version-1 hello's pairing token is missing, malformed or wrong; invalid, any other hello that does not match ControlHello, for example another protocol or no version. To input: not-paired, the socket has had no welcome. Nothing else is refused: after welcome the host sends the remote nothing.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "ControlDenied".

@@ -37,25 +37,20 @@ export class ControlDeniedError extends Error {
  */
 export class ControlClient {
   readonly #transport: Transport
-  readonly #closeListeners = new Set<(reason: ControlDeniedReason | null) => void>()
+  readonly #closeListeners = new Set<() => void>()
   #closed = false
-  #closeReason: ControlDeniedReason | null = null
 
   private constructor(transport: Transport) {
     this.#transport = transport
-    transport.onMessage((message) => {
-      // A refusal after welcome (for example, pairing revoked) ends the session.
-      if (kindOf(message) !== 'denied') return
-      this.#end(reasonOf(message))
-      transport.close()
-    })
-    transport.onClose(() => this.#end(null))
+    // After welcome the contract has nothing for the host to send the remote.
+    transport.onClose(() => this.#end())
   }
 
   /**
    * Says hello with `pairingToken` and resolves once the mirror answers with welcome. Rejects
    * with ControlDeniedError if the mirror refuses, and with an Error if the connection ends or
-   * the mirror does not answer within `timeoutMs`.
+   * the mirror does not answer within `timeoutMs`. It owns `transport` until then: when it
+   * rejects, the transport is closed.
    */
   static connect(
     transport: Transport,
@@ -68,24 +63,24 @@ export class ControlClient {
         offMessage()
         offClose()
       }
+      const fail = (error: Error) => {
+        done()
+        transport.close()
+        reject(error)
+      }
       const offMessage = transport.onMessage((message) => {
         const kind = kindOf(message)
         if (kind === 'welcome') {
           done()
           resolve(new ControlClient(transport))
         } else if (kind === 'denied') {
-          done()
-          reject(new ControlDeniedError(reasonOf(message)))
+          fail(new ControlDeniedError(reasonOf(message)))
         }
       })
-      const offClose = transport.onClose(() => {
-        done()
-        reject(new Error('the mirror closed the connection before welcome'))
-      })
-      const timer = setTimeout(() => {
-        done()
-        reject(new Error('the mirror did not answer hello'))
-      }, timeoutMs)
+      const offClose = transport.onClose(() =>
+        fail(new Error('the mirror closed the connection before welcome')),
+      )
+      const timer = setTimeout(() => fail(new Error('the mirror did not answer hello')), timeoutMs)
       const hello: ControlHello = { kind: 'hello', protocol: 'control', version: 1, pairingToken }
       transport.send(hello)
     })
@@ -99,14 +94,13 @@ export class ControlClient {
   }
 
   /**
-   * Calls `listener` once when the session ends: with the mirror's reason if it refused the
-   * remote, or null if the connection ended. If it has already ended, `listener` is called soon
-   * after. Returns an unsubscribe function.
+   * Calls `listener` once when the connection ends, from either side, so the caller can show it
+   * and reconnect. If it has already ended, `listener` is called soon after. Returns an
+   * unsubscribe function.
    */
-  onClose(listener: (reason: ControlDeniedReason | null) => void): () => void {
+  onClose(listener: () => void): () => void {
     if (this.#closed) {
-      const reason = this.#closeReason
-      queueMicrotask(() => listener(reason))
+      queueMicrotask(listener)
       return () => {}
     }
     this.#closeListeners.add(listener)
@@ -114,15 +108,14 @@ export class ControlClient {
   }
 
   close(): void {
-    this.#end(null)
+    this.#end()
     this.#transport.close()
   }
 
-  #end(reason: ControlDeniedReason | null): void {
+  #end(): void {
     if (this.#closed) return
     this.#closed = true
-    this.#closeReason = reason
-    for (const listener of [...this.#closeListeners]) listener(reason)
+    for (const listener of [...this.#closeListeners]) listener()
     this.#closeListeners.clear()
   }
 }
