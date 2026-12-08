@@ -17,7 +17,7 @@ Phase 0 (Groundwork) is built: the workspace, the design system, the contracts, 
 
 ## Run it on a Mac
 
-Needs Node 24.13.0 (`.node-version`). Corepack, which ships with Node 24 but not with Node 25 or later, provides the pinned pnpm.
+Needs Node 24.13.0 (`.node-version`). Corepack, which ships with Node 24 but not with Node 25 or later, provides the pinned pnpm. `pnpm test`, `pnpm typecheck` and `pnpm lint` also run the Python services' checks, which need [uv](https://docs.astral.sh/uv/) 0.11.32 on the PATH; uv fetches the pinned Python 3.13 and the services' packages the first time ([services/weather-proxy/README.md](services/weather-proxy/README.md#toolchain)).
 
 ```sh
 corepack enable        # once: provides the pinned pnpm
