@@ -26,3 +26,20 @@ test('the remote at rest, connected, matches its baseline', async ({ page }) => 
   expect(box).toEqual({ x: 0, y: 0, width: 390, height: 844 })
   await expect(page).toHaveScreenshot('remote.png')
 })
+
+test('the remote with its "Studio Mirror" sheet open matches its baseline', async ({ page }) => {
+  await page.routeWebSocket(link.mirror, (mirror) => {
+    mirror.onMessage((message) => {
+      const { kind } = JSON.parse(String(message)) as { kind?: unknown }
+      if (kind === 'hello') mirror.send(JSON.stringify({ kind: 'welcome', version: 1 }))
+    })
+  })
+  await page.goto(`/?${new URLSearchParams(link)}`)
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Studio Mirror' }).click()
+  await expect(page.getByRole('region', { name: 'Studio Mirror' })).toBeVisible()
+  await page.evaluate(async () => {
+    await document.fonts.ready
+  })
+  await expect(page).toHaveScreenshot('remote-sheet.png')
+})

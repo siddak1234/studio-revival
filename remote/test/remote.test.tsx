@@ -4,7 +4,8 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { PointerSample } from '../src/gesture.ts'
-import Remote from '../src/Remote.tsx'
+import Remote, { type RemoteProps } from '../src/Remote.tsx'
+import { Sheet } from '../src/Sheet.tsx'
 import { isInput } from './contract.ts'
 
 const noop = () => undefined
@@ -129,9 +130,11 @@ function* elements(node: ReactNode): Generator<ReactElement<Record<string, unkno
  * The remote's element tree, with what it sends. Remote is a pure function of its props, so it is
  * called directly and its handlers are called as the browser would call them.
  */
-function tree() {
+function tree(props: Partial<RemoteProps> = {}) {
   const sent: Input[] = []
-  const all = [...elements(Remote({ connected: true, send: (input) => sent.push(input) }))]
+  const all = [
+    ...elements(Remote({ connected: true, send: (input) => sent.push(input), ...props })),
+  ]
   return { sent, all }
 }
 
@@ -167,9 +170,23 @@ describe('each control sends its Input', () => {
     },
   )
 
-  it('the "Studio Mirror" button sends nothing and opens nothing: the board draws no menu', () => {
-    const { all } = tree()
-    expect(button(all, 'Studio Mirror').props.onClick).toBeUndefined()
+  it('the "Studio Mirror" button sends nothing and opens the sheet', () => {
+    const opened: boolean[] = []
+    const { sent, all } = tree({ onSheet: (open) => opened.push(open) })
+    ;(button(all, 'Studio Mirror').props.onClick as () => void)()
+    expect(sent).toEqual([])
+    expect(opened).toEqual([true])
+  })
+
+  it('the sheet, drawn only when open, offers the upload and the calendar link, and closes', () => {
+    const send = () => {}
+    expect(renderToStaticMarkup(<Remote connected send={send} />)).not.toContain('Upload Photos')
+    const open = renderToStaticMarkup(<Remote connected send={send} sheet />)
+    for (const text of ['Upload Photos', 'Calendar Link', 'Not set']) expect(open).toContain(text)
+    let closed = 0
+    const sheet = [...elements(Sheet({ onClose: () => closed++ }))]
+    ;(button(sheet, 'Close').props.onClick as () => void)()
+    expect(closed).toBe(1)
   })
 
   it('the touch surface sends a swipe by its dominant axis and a tap as select', () => {

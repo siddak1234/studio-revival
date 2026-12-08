@@ -77,7 +77,7 @@ describe('main.tsx', () => {
     const container = { id: 'root' }
     const { roots, drawn, start } = page(container)
     await import('../src/main.tsx')
-    const { default: Remote } = await import('../src/Remote.tsx')
+    const { default: App } = await import('../src/App.tsx')
     expect(roots).toHaveLength(1)
     expect(roots[0]).toBe(container)
     expect(start).toHaveBeenCalledTimes(1)
@@ -87,10 +87,10 @@ describe('main.tsx', () => {
     render?.(true, send)
     render?.(false, send)
     const remotes = drawn.map((node) => {
-      // Each draw is <StrictMode><Remote connected send /></StrictMode>.
+      // Each draw is <StrictMode><App connected send /></StrictMode>; App draws Remote.
       if (!isValidElement<{ children: ReactNode }>(node) || node.type !== StrictMode) return node
       const child = node.props.children
-      return isValidElement<RemoteProps>(child) && child.type === Remote ? child.props : child
+      return isValidElement<RemoteProps>(child) && child.type === App ? child.props : child
     })
     expect(remotes).toEqual([
       { connected: true, send },

@@ -1,6 +1,10 @@
-import { AppPlaceholder } from '@studio/ui'
+import type { AppProps } from '@studio/bridge'
+import { useTabs } from '@studio/ui'
+import { Calendar, calendarTabs } from './Calendar.tsx'
+import { sample } from './sample.ts'
 
-/** Placeholder until Phase 3 builds this app (docs/plan/README.md). */
-export default function CalendarApp() {
-  return <AppPlaceholder title="Calendar" phase="Phase 3" />
+/** Calendar (owner, 2026-12-08): a month and a day, in a visionOS window; up and down change tab. */
+export default function CalendarApp({ onInput }: AppProps) {
+  const tab = useTabs(calendarTabs, onInput)
+  return <Calendar tab={tab} sample={sample} />
 }
