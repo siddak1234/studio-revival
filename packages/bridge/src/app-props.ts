@@ -7,9 +7,9 @@ import type { Input } from './generated/glass.ts'
  */
 export interface AppProps {
   /**
-   * Subscribes to the phone remote's input while the app is open; returns an unsubscribe function.
-   * Which inputs the shell keeps for itself and which it passes on: `forApp` in
-   * apps/home/src/navigation.ts.
+   * Subscribes to the phone remote's input while the app is open: the arrows and Select. Returns an
+   * unsubscribe function. Which inputs the shell keeps for itself and which it passes on: `forApp`
+   * in apps/home/src/navigation.ts.
    */
   onInput: (listener: (input: Input) => void) => () => void
 }

@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react'
 import type { BoardIcon, RailItem } from './glyphs.tsx'
-import { appIcon, font, motion, pageDots, rail, screen } from './tokens.ts'
+import { appIcon, font, motion, pageDots, rail, screen, textStyles } from './tokens.ts'
 
 /** The 1080x1920 panel. Everything on the glass renders inside one Screen. */
 export function Screen({ children, label }: { children?: ReactNode; label: string }) {
@@ -169,7 +169,7 @@ export function PageDots({ pages, current }: { pages: number; current: number })
 /**
  * Stands in for an app until the phase that builds it. No board draws this screen (Phase 0
  * choice): its title takes the Closet board's title style (48 px on 68 px, weight 700) and its
- * line of text the board's 28 px label style (weight 500, 75% white).
+ * line of text the board's label style (28 px, weight 500, 75% white), both from `textStyles`.
  */
 export function AppPlaceholder({ title, phase }: { title: string; phase: string }) {
   return (
@@ -185,10 +185,8 @@ export function AppPlaceholder({ title, phase }: { title: string; phase: string 
         textAlign: 'center',
       }}
     >
-      <h1 style={{ margin: 0, fontSize: 48, lineHeight: '68px', fontWeight: font.weights.bold }}>
-        {title}
-      </h1>
-      <p style={{ margin: 0, fontSize: 28, color: 'rgba(255,255,255,.75)' }}>Built in {phase}</p>
+      <h1 style={{ margin: 0, ...textStyles.title }}>{title}</h1>
+      <p style={{ margin: 0, ...textStyles.label }}>Built in {phase}</p>
     </div>
   )
 }

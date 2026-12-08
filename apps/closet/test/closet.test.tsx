@@ -1,6 +1,8 @@
 import type { Input } from '@studio/bridge'
+import { textStyles } from '@studio/ui'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { board as boardStyles } from '../src/board.ts'
 import { Closet } from '../src/Closet.tsx'
 import ClosetApp from '../src/index.tsx'
 import { type ClosetState, type Focus, initialState, type Row } from '../src/navigation.ts'
@@ -59,6 +61,25 @@ function outline(html: string): Line[] {
     }
   }
   return lines
+}
+
+/** Each run of text in static markup, with the font weight the nearest element around it sets, if any. */
+function textWeights(html: string): { text: string; weight: string | undefined }[] {
+  const weights: (string | undefined)[] = []
+  const runs: { text: string; weight: string | undefined }[] = []
+  for (const [, closing, tag, attributes = '', text] of html.matchAll(
+    /<\/(\w+)>|<(\w+)([^>]*?)\/?>|([^<]+)/g,
+  )) {
+    if (closing !== undefined) {
+      weights.pop()
+    } else if (tag !== undefined) {
+      const style = parseStyle(unescapeHtml(/style="([^"]*)"/.exec(attributes)?.[1] ?? ''))
+      weights.push(style['font-weight'] ?? weights.at(-1))
+    } else if (text !== undefined) {
+      runs.push({ text: unescapeHtml(text), weight: weights.at(-1) })
+    }
+  }
+  return runs
 }
 
 // The Closet board (Closet.dc.html, sha256 6c9d2e1e…), transcribed: its stylesheet, its markup
@@ -136,7 +157,8 @@ function board(s: ClosetState, focus: Focus | null = s.focus): Line[] {
   const color = paletteOf[s.color] as (typeof paletteOf)[number]
   return [
     // The board's layer over its backdrop, without mix-blend-mode:normal, CSS's initial value.
-    // The board's root, the 1080x1920 black panel, is the shell's Screen.
+    // The board's root, the 1080x1920 black panel, is the shell's Screen, which also sets
+    // font-weight 500 where the board's root leaves 400; every run of text below sets its own.
     line('div', 'position:absolute;inset:0'),
     line(
       '  h1',
@@ -316,6 +338,8 @@ const controls: Focus[] = (
 ).flatMap(([row, length]) => Array.from({ length }, (_, index) => ({ row, index })))
 
 const render = (state: ClosetState) => renderToStaticMarkup(<Closet state={state} />)
+/** The SVG elements in static markup, whole. */
+const artwork = (html: string) => html.match(/<svg.*?<\/svg>/g)
 
 describe('Closet, rendered (react-dom/server)', () => {
   it('draws the board at rest: its elements, texts, labels and CSS, with Dresses, Wrap Dress, Black and M picked and no focus', () => {
@@ -323,10 +347,12 @@ describe('Closet, rendered (react-dom/server)', () => {
     expect(render(initialState)).not.toContain('outline')
   })
 
-  it("draws the board at every state the board's logic can reach (400)", () => {
+  it("draws the board, artwork included, at every state the board's logic can reach (400): each tile's garment in its category's glyph and ink", () => {
     expect(boardStates).toHaveLength(400)
     for (const state of boardStates) {
-      expect(outline(render(state)), JSON.stringify(state)).toEqual(board(state))
+      const html = render(state)
+      expect(outline(html), JSON.stringify(state)).toEqual(board(state))
+      expect(artwork(html), JSON.stringify(state)).toEqual(boardArtwork(state))
     }
   })
 
@@ -336,16 +362,26 @@ describe('Closet, rendered (react-dom/server)', () => {
       const state = { ...initialState, cat: 2, item: 1, color: 3, size: 0, focus }
       const html = render(state)
       expect(outline(html), JSON.stringify(focus)).toEqual(board(state))
+      expect(artwork(html), JSON.stringify(focus)).toEqual(boardArtwork(state))
       expect(html.match(/outline:4px solid #fff;outline-offset:5px/g)).toHaveLength(1)
     }
   })
 
-  it("draws the board's artwork as the board does, each tile's garment in its category's glyph and ink", () => {
-    for (const state of boardStates.filter((s) => s.color === 0 && s.size === 2)) {
-      expect(render(state).match(/<svg.*?<\/svg>/g), JSON.stringify(state)).toEqual(
-        boardArtwork(state),
-      )
+  it("sets a font weight around every run of text, so the shell's Screen, at 500 where the board's root leaves 400, changes no pixel", () => {
+    for (const state of [
+      ...boardStates,
+      ...controls.map((focus) => ({ ...initialState, focus })),
+    ]) {
+      const runs = textWeights(render(state))
+      // 24 text nodes: on the glass, the camera view's text wraps to two of the 25 runs of text.
+      expect(runs).toHaveLength(24)
+      for (const { text, weight } of runs) expect(weight, text).toMatch(/^[567]00$/)
     }
+  })
+
+  it("takes the board's title and label styles from @studio/ui, where the placeholder screens take them too", () => {
+    expect(boardStyles.title).toMatchObject(textStyles.title)
+    expect(boardStyles.rowLabel).toBe(textStyles.label)
   })
 })
 

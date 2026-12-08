@@ -1,7 +1,7 @@
 /**
  * Design tokens, measured from the Studio Mirror design canvas's Home view board (Main.dc.html,
- * read 2026-12-07). The boards are the visual spec (plan p. 11); change a value here only when
- * the board changes.
+ * read 2026-12-07), and two text styles from its Closet board (textStyles). The boards are the
+ * visual spec (plan p. 11); change a value here only when the board changes.
  */
 export const screen = {
   /** The panel's native portrait size (plan p. 11). */
@@ -16,6 +16,17 @@ export const font = {
   family: "'Inter', system-ui, sans-serif",
   /** Static weights only: GeckoView 143 on Android 6 turns off variable fonts (FUP3-17). */
   weights: { medium: 500, semibold: 600, bold: 700 },
+} as const
+
+/**
+ * Two text styles of the Closet board (Closet.dc.html, sha256 6c9d2e1e…): its title and its labels.
+ * Closet draws them, and so does AppPlaceholder, a screen no board draws (Phase 0 choice).
+ */
+export const textStyles = {
+  /** The board's title, "Closet": 48 px on 68 px, weight 700. */
+  title: { fontSize: 48, lineHeight: '68px', fontWeight: font.weights.bold },
+  /** The board's labels, "Color · Black" and "Size": 28 px, weight 500, 75% white. */
+  label: { fontSize: 28, fontWeight: font.weights.medium, color: 'rgba(255,255,255,.75)' },
 } as const
 
 export const appIcon = {

@@ -52,6 +52,9 @@ export default function Shell({ apps, onInput, initialApp = null }: ShellProps) 
     latest.current = next
     setState(next)
   }, [])
+  // How many times the boundary that outlives the open app has caught an error (see AppBoundary);
+  // it is drawn afresh after each.
+  const [recoveries, setRecoveries] = useState(0)
 
   // The open app's subscribers: the shell passes it its input through AppProps.onInput.
   const [appListeners] = useState(() => new Set<(input: Input) => void>())
@@ -77,36 +80,41 @@ export default function Shell({ apps, onInput, initialApp = null }: ShellProps) 
     [onInput, iconApps, appIds, appListeners, update],
   )
 
-  const open = apps.find((app) => app.manifest.id === state.open)
-  const View = open ? views.get(open.manifest.id) : undefined
-  if (open && View) {
-    const id = open.manifest.id
-    return (
-      <Screen label={open.manifest.label}>
-        <AppBoundary key={id} onError={() => update(closeApp(latest.current, id))}>
-          <Suspense fallback={null}>
-            <View onInput={appInput} />
-          </Suspense>
-        </AppBoundary>
-      </Screen>
-    )
-  }
+  const manifest = apps.find((app) => app.manifest.id === state.open)?.manifest
+  const View = manifest ? views.get(manifest.id) : undefined
+  const open = manifest && View ? { ...manifest, View } : null
 
   return (
-    <Screen label="Home view">
-      <Rail items={railItems} active="Apps" />
-      {gridRows.map((indices, row) =>
-        indices.map((index, col) => {
-          const icon = boardIcons[index]
-          const y = homeGrid.rows[row]?.y
-          const x = homeGrid.rows[row]?.xs[col]
-          if (!icon || x === undefined || y === undefined) return null
-          return (
-            <AppIcon key={icon.label} icon={icon} x={x} y={y} focused={state.focus === index} />
-          )
-        }),
+    <Screen label={open ? open.label : 'Home view'}>
+      {open ? null : (
+        <>
+          <Rail items={railItems} active="Apps" />
+          {gridRows.map((indices, row) =>
+            indices.map((index, col) => {
+              const icon = boardIcons[index]
+              const y = homeGrid.rows[row]?.y
+              const x = homeGrid.rows[row]?.xs[col]
+              if (!icon || x === undefined || y === undefined) return null
+              return (
+                <AppIcon key={icon.label} icon={icon} x={x} y={y} focused={state.focus === index} />
+              )
+            }),
+          )}
+          <PageDots pages={BOARD_PAGES} current={0} />
+        </>
       )}
-      <PageDots pages={BOARD_PAGES} current={0} />
+      {/* The open app inside two boundaries (AppBoundary): the inner one is drawn afresh at each
+          opening and closes the app when it fails; the outer one outlives the app, to catch what it
+          throws while it is removed. Neither draws anything of its own. */}
+      <AppBoundary key={recoveries} onError={() => setRecoveries((count) => count + 1)}>
+        {open ? (
+          <AppBoundary key={state.opened} onError={() => update(closeApp(latest.current, open.id))}>
+            <Suspense fallback={null}>
+              <open.View onInput={appInput} />
+            </Suspense>
+          </AppBoundary>
+        ) : null}
+      </AppBoundary>
     </Screen>
   )
 }

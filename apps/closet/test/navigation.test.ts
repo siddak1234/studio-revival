@@ -68,6 +68,16 @@ describe('arrows', () => {
     expect(run([{ action: 'up' }], at('actions', 1)).focus).toEqual({ row: 'sizes', index: 1 })
   })
 
+  it("keep the index, not the place on the glass: the board's rows do not line up, so some land beside the control below", () => {
+    // Measured on the board at 1080 px: Shirt Dress is under Shoes, Slip Dress mostly under
+    // Bottoms, Order mostly under XS, and Black and Navy under Shirt Dress.
+    const down = (row: Row, index: number) => run([{ action: 'down' }], at(row, index)).focus
+    expect(down('categories', 3), 'Shoes').toEqual({ row: 'items', index: 3 })
+    expect(down('categories', 2), 'Bottoms').toEqual({ row: 'items', index: 2 })
+    expect(down('sizes', 0), 'XS').toEqual({ row: 'actions', index: 0 })
+    expect(down('items', 2), 'Shirt Dress').toEqual({ row: 'colors', index: 2 })
+  })
+
   it('stop at the top and bottom rows', () => {
     expect(run([{ action: 'up' }], at('categories', 2)).focus).toEqual({
       row: 'categories',
@@ -149,7 +159,7 @@ describe("Select picks what is focused, as the board's pick() does", () => {
 })
 
 describe('other input', () => {
-  it('changes nothing: Play or pause, Voice and volume, and Back, Home and Open Closet, which the shell keeps', () => {
+  it('changes nothing: Back, Home, Open Closet, Play or pause, Voice and volume, which the shell keeps', () => {
     const focused = at('items', 1, { ...initialState, cat: 3 })
     const others: Input[] = [
       { action: 'playPause' },

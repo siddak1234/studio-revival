@@ -1,4 +1,4 @@
-import { font } from '@studio/ui'
+import { font, textStyles } from '@studio/ui'
 import type { CSSProperties } from 'react'
 
 /**
@@ -6,8 +6,10 @@ import type { CSSProperties } from 'react'
  * canvas (sha256 6c9d2e1e…, exported as docs/design/Closet.png). The wardrobe is its renderVals'
  * data, the styles its CSS. The boards are the visual spec (plan p. 11): change a value here only
  * when the board changes. The font weights are @studio/ui's tokens, which match the board's Inter
- * 500, 600 and 700; the font family comes from the shell's Screen. The board's state logic is in
- * navigation.ts.
+ * 500, 600 and 700, and the title and label styles are its textStyles, which the placeholder
+ * screens take too. The font family comes from the shell's Screen, which also sets weight 500
+ * where the board's root leaves 400; every text here sets its own weight, so that changes no
+ * pixel. The board's state logic is in navigation.ts.
  */
 
 export interface Category {
@@ -95,16 +97,17 @@ const off: CSSProperties = { background: 'rgba(255,255,255,.14)', color: '#fff' 
 /** The board's focus style: `a:focus-visible,button:focus-visible{outline:4px solid #fff;outline-offset:5px}`. */
 export const focusRing: CSSProperties = { outline: '4px solid #fff', outlineOffset: 5 }
 
+/** The board's 75% white, its labels' colour: muted text, and the camera view's frame. */
+const muted = textStyles.label.color
+
 /** The board's `.bk`: one corner of the camera view's frame. */
 const corner: CSSProperties = {
   position: 'absolute',
   width: 88,
   height: 88,
-  border: '0 solid rgba(255,255,255,.75)',
+  border: `0 solid ${muted}`,
 }
 
-/** Muted text: the board's 75% white. */
-const muted = 'rgba(255,255,255,.75)'
 /** The top bar's and the camera view's translucent pills. */
 const pill = 'rgba(255,255,255,.16)'
 
@@ -118,9 +121,7 @@ export const board = {
     top: 66,
     margin: 0,
     textAlign: 'center',
-    fontSize: 48,
-    lineHeight: '68px',
-    fontWeight: font.weights.bold,
+    ...textStyles.title,
     pointerEvents: 'none',
   },
   back: {
@@ -236,7 +237,7 @@ export const board = {
     justifyContent: 'space-between',
     height: 70,
   },
-  rowLabel: { fontSize: 28, fontWeight: font.weights.medium, color: muted },
+  rowLabel: textStyles.label,
   swatches: { display: 'flex', gap: 14 },
   sizeRow: {
     marginTop: 22,
