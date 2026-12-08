@@ -5,11 +5,13 @@
 | | |
 |---|---|
 | Where | The Mac side first, then the glass (p. 20). |
-| Tracks | A (`apps/closet`), C (`packages/vision`, `native/rust`), by folder, from CLAUDE.md; D (`services/catalog`), whose phase the plan does not name (see item 6). |
+| Tracks | A (`apps/closet`), C (`packages/vision`, `native/rust`), by folder, from CLAUDE.md; D (`services/catalog`), whose phase the plan does not name (see item 6). *Status 2026-12-08:* `packages/vision` and `services/catalog` are removed. |
 | Starts after | Mac side: Phase 0's gate. On the glass: Phase 3's gate (p. 20). |
 | Unblocks | Phase 5 (p. 20). |
 
 The rules every board follows are in [Rules every section follows](README.md#rules-every-section-follows): every Closet control must be "reachable from the phone remote" (p. 13), which is "the primary input, not an accessory" (p. 6), and whose board has "Open Closet" (p. 13).
+
+**Owner decision, 2026-12-08:** the live overlay (items 3 to 5, and 7 to 10) moves to the try-on phase, planned later ([README](README.md#sections)). This section keeps the Closet screen (item 1), built on the Mac. The catalog service (item 6) is removed: the clothing list ships inside the app.
 
 ## Mac side (no device)
 
@@ -20,7 +22,7 @@ The roadmap figure's Mac-side box lists "Closet UI, overlay on a webcam" and "We
 3. **Vision** (`packages/vision`): "pose + segmentation wrapper (TS over WASM)" (p. 7). The stack table's Vision / ML row: "TypeScript + MediaPipe (WASM), Python for training/offline"; "Python only off-device" (p. 10). "MediaPipe Tasks runs pose landmarking and segmentation on-device, in the web layer via WASM with an optional GPU delegate, and does not send the camera to any server. The web package is @mediapipe/tasks-vision with the lite pose model" (p. 14).
 4. **Develop on the webcam.** "Track C develops against a laptop webcam and the same vision interface it will expose on-device" (p. 8).
 5. **Tier 1 overlay.** "On-device pose + segmentation, garment painted onto the live feed" (p. 14). The tier table's Tier 1 row goes on: realism "Augmented, sticker-like"; cost / latency "Free, aims for real-time"; fit for this chip "Plausible; must measure fps on the 410E" (p. 14). "Reference try-on builds: Drape (MediaPipe) and Meta-Closet (VITON-HD)" (p. 14).
-6. **Catalog service** (`services/catalog`): "garment / inventory API (Python, FastAPI)" (p. 7). The plan places catalog in the Mac-side work for Phases 3 to 5 (p. 20) without naming the phase, and does not say that wardrobe browse uses it. *Status 2026-12-08:* built on the Mac, `services/catalog` ([README](../../services/catalog/README.md)): FastAPI, serving the Closet board's categories and items, with every price null until the store is picked (decision 21).
+6. **Catalog service** (`services/catalog`): "garment / inventory API (Python, FastAPI)" (p. 7). The plan places catalog in the Mac-side work for Phases 3 to 5 (p. 20) without naming the phase, and does not say that wardrobe browse uses it. *Status 2026-12-08:* removed by the owner: the clothing list ships inside the app, as the board's own data already does (`apps/closet/src/board.ts`).
 7. **Rust only when profiled.** "Rust only for profiled hot paths (camera undistort, frame pipeline)" (CLAUDE.md). "the camera undistort (the OV5640 is a fisheye), the per-frame image pipeline feeding the overlay" are where Rust "genuinely earns its place" (p. 10). The stack table: Rust is "compiled to WASM for the browser or JNI for Android" (p. 10).
 
 ## On the glass

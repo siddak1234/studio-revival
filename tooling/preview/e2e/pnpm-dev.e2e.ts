@@ -91,11 +91,5 @@ test('pnpm dev runs the shell, driven by the dev remote through the host', async
   await page.getByRole('button', { name: 'Home', exact: true }).click()
   await expect(home).toBeVisible()
 
-  const catalog = await request.get('/api/catalog/categories')
-  expect(catalog.status()).toBe(200)
-  const forecast = await request.get(
-    '/api/weather-proxy/forecast?latitude=39.7456&longitude=-97.0892',
-  )
-  expect(forecast.status()).toBe(200)
   expect(errors).toEqual([])
 })

@@ -5,7 +5,7 @@
 export const devPorts = {
   /** apps/home: the home view. */
   home: 5173,
-  /** tooling/preview: the harness, the mock host and the mock services. */
+  /** tooling/preview: the harness and the mock host. */
   preview: 5174,
   /**
    * device/glass-host: its core run on this Mac as a dev host, in place of the mock host

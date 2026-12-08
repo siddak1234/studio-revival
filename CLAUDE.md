@@ -24,8 +24,8 @@ author exploit code here.
 ## Tracks and their folders
 - A UI/web .......... apps/, packages/ui, packages/bridge
 - B device/platform . device/
-- C vision/ML ....... packages/vision, native/rust
-- D backend/data .... services/
+- C vision/ML ....... native/rust; the try-on phase, planned later, plans the rest
+- D backend/data .... services/ (none at present; added only when a phase needs a server)
 
 ## Conventions
 - Package manager: pnpm. Language: TypeScript (strict). Native: Rust.
@@ -36,8 +36,12 @@ author exploit code here.
   registry. Touch no other app.
 - Screens are built to the design boards exported in docs/design/ (PNG at
   1080x1920). Compare against them; do not restyle from memory.
-- No Apple icons, screens or other Apple artwork in this repo. Apple's UI may
-  appear on the glass only as a live AirPlay feed from a real Apple device.
+- Screens follow Apple's design: visionOS for the home view and the system's
+  own screens, iPhone-style layouts inside apps, on black so the mirror stays
+  a mirror. Compare each screen with reference images kept out of this repo.
+- Apple's own files (fonts, SF Symbols, app icons, images) never ship: use
+  Inter and our own icons. Apple's real UI may appear on the glass only as a
+  live AirPlay feed from a real Apple device.
 - The AirPlay receiver is a separate third-party app. Never vendor its code.
 
 ## Commands

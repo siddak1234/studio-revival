@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Device-accurate 1080x1920 preview harness (plan p. 7) with the mock Capability API, mock Control protocol host and mock services (plan p. 8).",
+  "description": "Device-accurate 1080x1920 preview harness (plan p. 7) with the mock Capability API and mock Control protocol host (plan p. 8).",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit -p .",

@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  web-and-services:
+  web:
     name: lint, typecheck, test, build
     runs-on: ubuntu-24.04
     steps:
@@ -30,10 +30,6 @@ jobs:
           package-manager-cache: false
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
-      # The services' checks run through uv; their pyproject.toml files require this version.
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: 0.11.32
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
@@ -74,6 +70,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+          # Gradle's downloads, cached between runs: Maven Central has answered CI with 429.
+          cache: gradle
       - run: pnpm --filter @studio/preview exec playwright install --with-deps firefox-beta
       - run: pnpm test:e2e:glass-host
 
@@ -88,5 +86,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+          # Gradle's downloads, cached between runs: Maven Central has answered CI with 429.
+          cache: gradle
       - run: ./gradlew test --no-daemon
         working-directory: device/glass-host
