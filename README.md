@@ -13,9 +13,11 @@ Owner-controlled revival of a discontinued Studio Mirror (Gen 1: Qualcomm APQ801
 
 ## Status
 
-Phase 0 (Groundwork) is built: the workspace, the design system, the contracts, the mocks and the 1080x1920 preview. What it built and its gate evidence: [docs/plan/phase-0-groundwork.md](docs/plan/phase-0-groundwork.md#what-phase-0-built). Phase 1 needs the Mirror connected to the Mac by micro-USB.
+Phase 0 (Groundwork) is built: the workspace, the design system, the contracts, the mocks and the 1080x1920 preview. What it built and its gate evidence: [docs/plan/phase-0-groundwork.md](docs/plan/phase-0-groundwork.md#what-phase-0-built). The gate's first clause, "contracts frozen", waits for the owner to say what frozen commits to. Phase 1 needs the Mirror connected to the Mac by micro-USB.
 
 ## Run it on a Mac
+
+Needs Node 24.13.0 (`.node-version`). Corepack, which ships with Node 24 but not with Node 25 or later, provides the pinned pnpm.
 
 ```sh
 corepack enable        # once: provides the pinned pnpm

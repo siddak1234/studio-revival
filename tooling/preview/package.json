@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Device-accurate 1080x1920 preview harness (plan p. 7) with the mock Capability API, mock Control protocol host and mock services (plan p. 8).",
   "scripts": {
-    "dev": "vite --port 5174 --strictPort",
+    "dev": "vite",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
     "test:e2e": "playwright test"
@@ -13,6 +13,7 @@
   "dependencies": {
     "@studio/bridge": "workspace:*",
     "@studio/config": "workspace:*",
+    "@studio/ui": "workspace:*",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "ws": "8.23.1",

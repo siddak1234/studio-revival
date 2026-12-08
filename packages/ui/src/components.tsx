@@ -62,9 +62,11 @@ export function AppIcon({
   return (
     <div style={slot} data-icon={icon.label} data-focused={focused}>
       <div style={circle}>
-        <div style={{ display: 'flex', filter: icon.light ? 'none' : appIcon.glyphShadow }}>
-          {icon.glyph()}
-        </div>
+        {/* The board's `.ic svg` and `.ic.lt svg`: the shadow is on the glyph itself. */}
+        {icon.glyph({
+          position: 'relative',
+          filter: icon.light ? 'none' : appIcon.glyphShadow,
+        })}
         <div
           aria-hidden="true"
           style={{
@@ -125,7 +127,7 @@ export function Rail({ items, active }: { items: readonly RailItem[]; active: Ra
                 background: isActive ? rail.item.activeBackground : 'transparent',
               }}
             >
-              {item.glyph(isActive)}
+              {item.glyph(isActive ? rail.item.activeGlyph : rail.item.glyph)}
             </li>
           )
         })}
@@ -165,8 +167,9 @@ export function PageDots({ pages, current }: { pages: number; current: number })
 }
 
 /**
- * Stands in for an app until the phase that builds it. No board draws this screen; its title and
- * line of text take the Closet board's title (48 px, weight 700) and body text (28 px, 75% white).
+ * Stands in for an app until the phase that builds it. No board draws this screen (Phase 0
+ * choice): its title takes the Closet board's title style (48 px on 68 px, weight 700) and its
+ * line of text the board's 28 px label style (weight 500, 75% white).
  */
 export function AppPlaceholder({ title, phase }: { title: string; phase: string }) {
   return (
@@ -182,7 +185,9 @@ export function AppPlaceholder({ title, phase }: { title: string; phase: string 
         textAlign: 'center',
       }}
     >
-      <h1 style={{ margin: 0, fontSize: 48, fontWeight: font.weights.bold }}>{title}</h1>
+      <h1 style={{ margin: 0, fontSize: 48, lineHeight: '68px', fontWeight: font.weights.bold }}>
+        {title}
+      </h1>
       <p style={{ margin: 0, fontSize: 28, color: 'rgba(255,255,255,.75)' }}>Built in {phase}</p>
     </div>
   )

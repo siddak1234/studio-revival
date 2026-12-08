@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { HOME_PORT } from '../shared.ts'
+import { devPorts } from '@studio/config/dev-ports'
 
 test('pnpm dev runs the shell, driven by the dev remote through the mock host', async ({
   page,
@@ -14,7 +14,8 @@ test('pnpm dev runs the shell, driven by the dev remote through the mock host', 
   // `pnpm dev` starts the home view and the preview together; the harness frames the home view.
   await expect
     .poll(
-      async () => (await request.get(`http://localhost:${HOME_PORT}/`).catch(() => null))?.status(),
+      async () =>
+        (await request.get(`http://localhost:${devPorts.home}/`).catch(() => null))?.status(),
       {
         timeout: 30_000,
       },
@@ -25,7 +26,7 @@ test('pnpm dev runs the shell, driven by the dev remote through the mock host', 
   const glass = page.frameLocator('#glass')
   const home = glass.getByRole('main', { name: 'Home view' })
   await expect(home).toBeVisible()
-  const frame = page.frames().find((f) => f.url().startsWith(`http://localhost:${HOME_PORT}/`))
+  const frame = page.frames().find((f) => f.url().startsWith(`http://localhost:${devPorts.home}/`))
   expect(await frame?.evaluate(() => [innerWidth, innerHeight])).toEqual([1080, 1920])
 
   // The home view joins the mock host just after its first render: press until focus shows,

@@ -2,10 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "glass.schema.json",
   "title": "GlassContracts",
-  "description": "The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.",
+  "description": "The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. Framing: every message is one JSON object in one UTF-8 text frame; the host closes a socket that sends a binary frame with code 1003, and the clients close a socket that sends them one. The host gives the page the /ui address as its ?bridge=ws://127.0.0.1:<port>/ui query parameter (Phase 0 choice). This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.",
   "$defs": {
-    "AppId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "AppId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64 },
     "RequestId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "PairingToken": { "type": "string", "minLength": 1, "maxLength": 256 },
     "Level": { "type": "number", "minimum": 0, "maximum": 1 },
 
     "Welcome": {
@@ -34,7 +35,11 @@
       "properties": {
         "width": { "type": "integer", "minimum": 1 },
         "height": { "type": "integer", "minimum": 1 },
-        "density": { "type": ["number", "null"] },
+        "density": {
+          "description": "The panel's density in dots per inch, as Android reports it for the display; null until it is read off the unit (Phase 1).",
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0
+        },
         "orientation": { "enum": ["portrait", "landscape"] }
       }
     },
@@ -72,7 +77,7 @@
 
     "CapabilityHello": {
       "title": "CapabilityHello",
-      "description": "The first message on a socket. It names the one app that socket speaks for; the host closes a socket that says hello again.",
+      "description": "The first message on a socket. It names the one app that socket speaks for. The host answers welcome, or CapabilityDenied when it cannot accept the hello, and closes a socket that says hello again.",
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "protocol", "version", "app"],
@@ -81,6 +86,17 @@
         "protocol": { "const": "capability" },
         "version": { "const": 1 },
         "app": { "$ref": "#/$defs/AppId" }
+      }
+    },
+    "CapabilityDenied": {
+      "title": "CapabilityDenied",
+      "description": "The host's answer to a hello it cannot accept; the host then closes the socket. version: the hello names a version this host does not speak. invalid: the hello does not match CapabilityHello, for example a malformed app id.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "reason"],
+      "properties": {
+        "kind": { "const": "denied" },
+        "reason": { "enum": ["version", "invalid"] }
       }
     },
     "CapabilityRequest": {
@@ -456,7 +472,7 @@
           "required": ["code", "message"],
           "properties": {
             "code": {
-              "description": "denied: the socket has not said hello, the request names another app than its hello, or that app's manifest does not list the capability (the Capability API gates every access, plan p. 11).",
+              "description": "denied: the socket has not said hello, the request names another app than its hello, or that app's manifest does not list the capability (the Capability API gates every access, plan p. 11). unsupported: this host or unit cannot perform the operation. invalid: the request does not match this schema. unavailable: the capability cannot be used now; the client also raises it for a call the connection's end cut off. internal: the host failed while handling the request; the client also raises it for an answer that does not match its request.",
               "enum": ["denied", "unsupported", "invalid", "unavailable", "internal"]
             },
             "message": { "type": "string" }
@@ -533,10 +549,11 @@
     },
     "CapabilityMessage": {
       "title": "CapabilityMessage",
-      "description": "Every message on the UI <-> host socket.",
+      "description": "Every message on the UI <-> host socket. The host ignores a message that matches none of these, except a hello, which it answers with CapabilityDenied, and a request with a usable id, which it answers with the failure invalid.",
       "oneOf": [
         { "$ref": "#/$defs/CapabilityHello" },
         { "$ref": "#/$defs/Welcome" },
+        { "$ref": "#/$defs/CapabilityDenied" },
         { "$ref": "#/$defs/CapabilityRequest" },
         { "$ref": "#/$defs/CapabilityResponse" },
         { "$ref": "#/$defs/CapabilityEvent" }
@@ -572,19 +589,20 @@
         },
         {
           "title": "OpenAppInput",
+          "description": "The remote board's one app button, Open Closet. The board names no other app, so no other id is allowed.",
           "type": "object",
           "additionalProperties": false,
           "required": ["action", "app"],
           "properties": {
             "action": { "const": "openApp" },
-            "app": { "$ref": "#/$defs/AppId" }
+            "app": { "const": "closet" }
           }
         }
       ]
     },
     "ControlHello": {
       "title": "ControlHello",
-      "description": "First message from a remote. The pairing token comes from the QR code shown on the mirror (plan p. 18); its format is set in Phase 3.",
+      "description": "First message from a remote. Pairing by scanning a QR code on the mirror is the plan's (p. 18); that the QR carries this token is this build's design (Phase 0 choice), and its format is set in Phase 3.",
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "protocol", "version", "pairingToken"],
@@ -592,7 +610,7 @@
         "kind": { "const": "hello" },
         "protocol": { "const": "control" },
         "version": { "const": 1 },
-        "pairingToken": { "type": "string", "minLength": 1, "maxLength": 256 }
+        "pairingToken": { "$ref": "#/$defs/PairingToken" }
       }
     },
     "ControlInputMessage": {
@@ -604,17 +622,18 @@
     },
     "ControlDenied": {
       "title": "ControlDenied",
+      "description": "The host's refusal. To a hello, after which the host closes the socket: version, the hello names a version this host does not speak; bad-token, its pairing token is missing, malformed or wrong; invalid, it does not match ControlHello for another reason. To input: not-paired, the socket has had no welcome.",
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "reason"],
       "properties": {
         "kind": { "const": "denied" },
-        "reason": { "enum": ["bad-token", "version", "not-paired"] }
+        "reason": { "enum": ["bad-token", "version", "invalid", "not-paired"] }
       }
     },
     "ControlMessage": {
       "title": "ControlMessage",
-      "description": "Every message on the remote <-> host socket (the plan's Control protocol, a typed WebSocket message set, p. 6).",
+      "description": "Every message on the remote <-> host socket (the plan's Control protocol, a typed WebSocket message set, p. 6). The host ignores a message that matches none of these, except a hello, which it answers with ControlDenied.",
       "oneOf": [
         { "$ref": "#/$defs/ControlHello" },
         { "$ref": "#/$defs/ControlInputMessage" },

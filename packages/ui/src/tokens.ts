@@ -46,7 +46,15 @@ export const rail = {
   height: 168,
   radius: 32,
   background: 'rgba(255,255,255,.14)',
-  item: { size: 48, left: 8, tops: [8, 60, 112], activeBackground: '#fff', activeGlyph: '#0b0b0c' },
+  item: {
+    size: 48,
+    left: 8,
+    tops: [8, 60, 112],
+    /** The board draws Apps active and Store and Settings inactive, in these colours. */
+    activeBackground: '#fff',
+    activeGlyph: '#0b0b0c',
+    glyph: '#fff',
+  },
 } as const
 
 export const pageDots = {

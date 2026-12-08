@@ -100,7 +100,11 @@ describe('mock Capability API', () => {
   it('closes a socket that says hello a second time, as another app', async () => {
     const host = newHost()
     const transport = attach(host, 'ui')
-    await CapabilityClient.connect(transport, 'calendar')
+    const calendar = await CapabilityClient.connect(transport, 'calendar')
+    let closed = false
+    calendar.onClose(() => {
+      closed = true
+    })
     const replies = inbox(transport)
     transport.send({ kind: 'hello', protocol: 'capability', version: 1, app: 'clock' })
     await tick()
@@ -109,6 +113,66 @@ describe('mock Capability API', () => {
     await clock.speaker.setVolume(0.7)
     await tick()
     expect(replies).toEqual([])
+    expect(closed).toBe(true)
+  })
+
+  it.each([
+    [{ kind: 'hello', protocol: 'capability', version: 2, app: 'clock' }, 'version'],
+    [{ kind: 'hello', protocol: 'capability', version: 1, app: 'Clock!' }, 'invalid'],
+    [{ kind: 'hello', protocol: 'capability', version: 1 }, 'invalid'],
+  ])('refuses the hello %j with %s, then closes the socket', async (hello, reason) => {
+    const transport = attach(newHost(), 'ui')
+    const replies = inbox(transport)
+    let closed = false
+    transport.onClose(() => {
+      closed = true
+    })
+    transport.send(hello)
+    await tick()
+    expect(replies).toEqual([{ kind: 'denied', reason }])
+    expect(closed).toBe(true)
+  })
+
+  it('answers all 11 operations by the schema for an app that lists every capability', async () => {
+    const all: AppManifest = {
+      id: 'kitchen-sink',
+      label: 'Kitchen sink',
+      capabilities: ['camera', 'mic', 'display', 'storage', 'speaker'],
+    }
+    const host = newHost([all])
+    const transport = attach(host, 'ui')
+    const client = await CapabilityClient.connect(transport, 'kitchen-sink')
+    const events = inbox(transport)
+    const prompt = { available: true, permission: 'prompt' }
+    const granted = { available: true, permission: 'granted' }
+    await expect(client.camera.status()).resolves.toEqual(prompt)
+    await expect(client.camera.request()).resolves.toEqual(granted)
+    await expect(client.mic.status()).resolves.toEqual(prompt)
+    await expect(client.mic.request()).resolves.toEqual(granted)
+    await expect(client.mic.status()).resolves.toEqual(granted)
+    await expect(client.display.info()).resolves.toMatchObject({ width: 1080, height: 1920 })
+    await expect(client.display.keepAwake(true)).resolves.toEqual({ on: true })
+    await expect(client.storage.set('k', 'v')).resolves.toBeUndefined()
+    await expect(client.storage.get('k')).resolves.toBe('v')
+    await expect(client.storage.remove('k')).resolves.toBeUndefined()
+    await expect(client.speaker.getVolume()).resolves.toBe(0.5)
+    await expect(client.speaker.setVolume(0.2)).resolves.toBe(0.2)
+    await tick()
+    expect(events.filter((m) => (m as { kind: string }).kind === 'event')).toEqual([
+      { kind: 'event', topic: 'camera', data: granted },
+      { kind: 'event', topic: 'mic', data: granted },
+      { kind: 'event', topic: 'speaker', data: { level: 0.2 } },
+    ])
+  })
+
+  it('reads the manifests at each hello, so an edited manifest applies to the next socket', async () => {
+    let list: AppManifest[] = [{ id: 'clock', label: 'Clock', capabilities: [] }]
+    const host = createMockHost({ manifests: () => list, pairingToken: DEV_PAIRING_TOKEN })
+    const before = await CapabilityClient.connect(attach(host, 'ui'), 'clock')
+    await expect(before.display.info()).rejects.toMatchObject({ code: 'denied' })
+    list = [{ id: 'clock', label: 'Clock', capabilities: ['display'] }]
+    const after = await CapabilityClient.connect(attach(host, 'ui'), 'clock')
+    await expect(after.display.info()).resolves.toMatchObject({ width: 1080 })
   })
 
   it('answers a malformed request with invalid', async () => {
@@ -174,9 +238,9 @@ describe('mock Control protocol', () => {
 
   it('refuses a wrong token, input before pairing and another protocol version', async () => {
     const host = newHost()
-    await expect(ControlClient.connect(attach(host, 'remote'), 'wrong')).rejects.toBeInstanceOf(
-      ControlDeniedError,
-    )
+    await expect(ControlClient.connect(attach(host, 'remote'), 'wrong')).rejects.toMatchObject({
+      reason: 'bad-token',
+    })
     const transport = attach(host, 'remote')
     const replies = inbox(transport)
     transport.send({ kind: 'input', input: { action: 'select' } })
@@ -191,6 +255,36 @@ describe('mock Control protocol', () => {
       { kind: 'denied', reason: 'not-paired' },
       { kind: 'denied', reason: 'version' },
     ])
+  })
+
+  const hello = { kind: 'hello', protocol: 'control', version: 1, pairingToken: DEV_PAIRING_TOKEN }
+  it.each([
+    [{ ...hello, pairingToken: '' }, 'bad-token'],
+    [{ ...hello, pairingToken: 'x'.repeat(257) }, 'bad-token'],
+    [{ ...hello, pairingToken: 123 }, 'bad-token'],
+    [{ kind: 'hello', protocol: 'control', version: 1 }, 'bad-token'],
+    [{ ...hello, extra: true }, 'invalid'],
+    [{ kind: 'hello', protocol: 'capability', version: 1, app: 'home' }, 'invalid'],
+    [{ ...hello, version: 2 }, 'version'],
+  ])('refuses the hello %j with %s, then closes the socket', async (message, reason) => {
+    const transport = attach(newHost(), 'remote')
+    const replies = inbox(transport)
+    let closed = false
+    transport.onClose(() => {
+      closed = true
+    })
+    transport.send(message)
+    await tick()
+    expect(replies).toEqual([{ kind: 'denied', reason }])
+    expect(closed).toBe(true)
+  })
+
+  it('rejects ControlClient.connect with the reason the mirror gives', async () => {
+    const error = await ControlClient.connect(attach(newHost(), 'remote'), '').catch(
+      (e: unknown) => e,
+    )
+    expect(error).toBeInstanceOf(ControlDeniedError)
+    expect(error).toMatchObject({ reason: 'bad-token' })
   })
 })
 

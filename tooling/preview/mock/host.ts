@@ -7,6 +7,7 @@ import type {
   CapabilityResponse,
   CapabilityResult,
   CapabilitySuccess,
+  ControlDeniedReason,
   ControlMessage,
   PermissionStatus,
 } from '@studio/bridge'
@@ -25,6 +26,14 @@ export const isCapabilityMessage = ajv.compile<CapabilityMessage>({
 export const isControlMessage = ajv.compile<ControlMessage>({
   $ref: 'glass.schema.json#/$defs/ControlMessage',
 })
+const isRequestId = ajv.compile<string>({ $ref: 'glass.schema.json#/$defs/RequestId' })
+const isPairingToken = ajv.compile<string>({ $ref: 'glass.schema.json#/$defs/PairingToken' })
+
+/** The request id a Capability API message carries, if the contract would accept it as one. */
+export function requestIdOf(message: unknown): string | null {
+  const id = (message as { id?: unknown } | null)?.id
+  return isRequestId(id) ? id : null
+}
 
 /** One socket, as the host sees it. */
 export interface Connection {
@@ -45,6 +54,7 @@ export interface MockHostOptions {
 }
 
 type Failure = Extract<CapabilityResponse, { ok: false }>['error']['code']
+type CapabilityName = CapabilityRequest['capability']
 
 /** A success that echoes the request's capability and op, with that operation's result. */
 function answer<R extends CapabilityRequest>(
@@ -53,6 +63,13 @@ function answer<R extends CapabilityRequest>(
 ): CapabilitySuccess {
   const { id, capability, op } = request
   return { kind: 'response', id, ok: true, capability, op, result } as CapabilitySuccess
+}
+
+/** Why a Control protocol hello that fails the schema is refused. */
+function controlRefusal(hello: { protocol?: unknown; version?: unknown; pairingToken?: unknown }) {
+  if (hello.version !== 1) return 'version'
+  if (hello.protocol !== 'control') return 'invalid'
+  return isPairingToken(hello.pairingToken) ? 'invalid' : 'bad-token'
 }
 
 /**
@@ -65,7 +82,7 @@ function answer<R extends CapabilityRequest>(
  */
 export function createMockHost(options: MockHostOptions) {
   /** Each UI socket that said hello, with the capabilities its app's manifest lists. */
-  const uis = new Map<Connection, ReadonlySet<string>>()
+  const uis = new Map<Connection, ReadonlySet<CapabilityName>>()
   const permissions: Record<'camera' | 'mic', PermissionStatus['permission']> = {
     camera: 'prompt',
     mic: 'prompt',
@@ -129,27 +146,31 @@ export function createMockHost(options: MockHostOptions) {
     /** A web UI connected at /ui. */
     connectUi(connection: Connection): Session {
       let app: string | null = null
-      let allowed: ReadonlySet<string> = new Set()
+      let allowed: ReadonlySet<CapabilityName> = new Set()
       const fail = (id: string, code: Failure, message: string) =>
         connection.send({ kind: 'response', id, ok: false, error: { code, message } })
+      const end = () => {
+        uis.delete(connection)
+        connection.close()
+      }
       return {
         receive(message) {
           if (!isCapabilityMessage(message)) {
-            const id = (message as { id?: unknown } | null)?.id
-            if (typeof id === 'string' && id.length > 0 && id.length <= 64) {
-              fail(id, 'invalid', ajv.errorsText(isCapabilityMessage.errors))
+            const m = message as { kind?: unknown; version?: unknown } | null
+            if (m?.kind === 'hello') {
+              connection.send({ kind: 'denied', reason: m.version === 1 ? 'invalid' : 'version' })
+              end()
+              return
             }
+            const id = requestIdOf(message)
+            if (id !== null) fail(id, 'invalid', ajv.errorsText(isCapabilityMessage.errors))
             return
           }
           if (message.kind === 'hello') {
-            if (app !== null) {
-              // One socket speaks for one app (glass.schema.json, CapabilityHello).
-              uis.delete(connection)
-              connection.close()
-              return
-            }
-            app = message.app
+            // One socket speaks for one app (glass.schema.json, CapabilityHello).
+            if (app !== null) return end()
             const manifest = options.manifests().find((m) => m.id === message.app)
+            app = message.app
             allowed = new Set(manifest?.capabilities ?? [])
             uis.set(connection, allowed)
             connection.send({ kind: 'welcome', version: 1 })
@@ -182,20 +203,21 @@ export function createMockHost(options: MockHostOptions) {
     /** A phone remote connected at /remote. */
     connectRemote(connection: Connection): Session {
       let paired = false
+      const refuse = (reason: ControlDeniedReason) => {
+        connection.send({ kind: 'denied', reason })
+        connection.close()
+      }
       return {
         receive(message) {
           if (!isControlMessage(message)) {
-            const m = message as { kind?: unknown; protocol?: unknown } | null
-            if (m?.kind === 'hello' && m.protocol === 'control') {
-              connection.send({ kind: 'denied', reason: 'version' })
-            }
+            const m = message as (Parameters<typeof controlRefusal>[0] & { kind?: unknown }) | null
+            if (m?.kind === 'hello') refuse(controlRefusal(m))
             return
           }
           if (message.kind === 'hello') {
-            paired = message.pairingToken === options.pairingToken
-            connection.send(
-              paired ? { kind: 'welcome', version: 1 } : { kind: 'denied', reason: 'bad-token' },
-            )
+            if (message.pairingToken !== options.pairingToken) return refuse('bad-token')
+            paired = true
+            connection.send({ kind: 'welcome', version: 1 })
             return
           }
           if (message.kind !== 'input') return

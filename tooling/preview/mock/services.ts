@@ -69,19 +69,13 @@ async function render(req: IncomingMessage, res: ServerResponse) {
 
 /**
  * Mock services for the Mac (plan p. 8), mounted at /api/<service>/ with the paths and shapes of
- * services/<service>/openapi.yaml. CORS is open because the home view runs on another port.
+ * services/<service>/openapi.yaml. Cross-origin calls, such as from the home view on its own port,
+ * get Vite's default CORS, which allows localhost origins only.
  */
 export function servicesMiddleware() {
   return (req: IncomingMessage, res: ServerResponse, next: Next) => {
     const url = new URL(req.url ?? '/', 'http://mock')
     if (!url.pathname.startsWith('/api/')) return next()
-    res.setHeader('Access-Control-Allow-Origin', '*')
-    if (req.method === 'OPTIONS') {
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST')
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
-      res.statusCode = 204
-      return res.end()
-    }
     const route = `${req.method} ${url.pathname}`
     if (route === 'GET /api/catalog/categories') {
       return send(res, 200, 'application/json', JSON.stringify(catalog))

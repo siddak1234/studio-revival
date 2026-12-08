@@ -12,6 +12,11 @@ export type AppId = string
 export type RequestId = string
 /**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "PairingToken".
+ */
+export type PairingToken = string
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "Level".
  */
 export type Level = number
@@ -76,15 +81,20 @@ export type CapabilityEvent = ControlEvent | CameraEvent | MicEvent | DisplayEve
  */
 export type Input = KeyInput | OpenAppInput
 /**
- * Every message on the UI <-> host socket.
+ * Every message on the UI <-> host socket. The host ignores a message that matches none of these, except a hello, which it answers with CapabilityDenied, and a request with a usable id, which it answers with the failure invalid.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CapabilityMessage".
  */
 export type CapabilityMessage =
-  CapabilityHello | Welcome | CapabilityRequest | CapabilityResponse | CapabilityEvent
+  | CapabilityHello
+  | Welcome
+  | CapabilityDenied
+  | CapabilityRequest
+  | CapabilityResponse
+  | CapabilityEvent
 /**
- * Every message on the remote <-> host socket (the plan's Control protocol, a typed WebSocket message set, p. 6).
+ * Every message on the remote <-> host socket (the plan's Control protocol, a typed WebSocket message set, p. 6). The host ignores a message that matches none of these, except a hello, which it answers with ControlDenied.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "ControlMessage".
@@ -92,7 +102,7 @@ export type CapabilityMessage =
 export type ControlMessage = ControlHello | ControlInputMessage | Welcome | ControlDenied
 
 /**
- * The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.
+ * The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. Framing: every message is one JSON object in one UTF-8 text frame; the host closes a socket that sends a binary frame with code 1003, and the clients close a socket that sends them one. The host gives the page the /ui address as its ?bridge=ws://127.0.0.1:<port>/ui query parameter (Phase 0 choice). This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.
  */
 export interface GlassContracts {
   [k: string]: unknown
@@ -120,6 +130,9 @@ export interface PermissionStatus {
 export interface DisplayInfo {
   width: number
   height: number
+  /**
+   * The panel's density in dots per inch, as Android reports it for the display; null until it is read off the unit (Phase 1).
+   */
   density: number | null
   orientation: 'portrait' | 'landscape'
 }
@@ -150,7 +163,7 @@ export interface Volume {
  */
 export interface Empty {}
 /**
- * The first message on a socket. It names the one app that socket speaks for; the host closes a socket that says hello again.
+ * The first message on a socket. It names the one app that socket speaks for. The host answers welcome, or CapabilityDenied when it cannot accept the hello, and closes a socket that says hello again.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CapabilityHello".
@@ -160,6 +173,16 @@ export interface CapabilityHello {
   protocol: 'capability'
   version: 1
   app: AppId
+}
+/**
+ * The host's answer to a hello it cannot accept; the host then closes the socket. version: the hello names a version this host does not speak. invalid: the hello does not match CapabilityHello, for example a malformed app id.
+ *
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "CapabilityDenied".
+ */
+export interface CapabilityDenied {
+  kind: 'denied'
+  reason: 'version' | 'invalid'
 }
 /**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
@@ -436,7 +459,7 @@ export interface CapabilityFailure {
   ok: false
   error: {
     /**
-     * denied: the socket has not said hello, the request names another app than its hello, or that app's manifest does not list the capability (the Capability API gates every access, plan p. 11).
+     * denied: the socket has not said hello, the request names another app than its hello, or that app's manifest does not list the capability (the Capability API gates every access, plan p. 11). unsupported: this host or unit cannot perform the operation. invalid: the request does not match this schema. unavailable: the capability cannot be used now; the client also raises it for a call the connection's end cut off. internal: the host failed while handling the request; the client also raises it for an answer that does not match its request.
      */
     code: 'denied' | 'unsupported' | 'invalid' | 'unavailable' | 'internal'
     message: string
@@ -467,9 +490,12 @@ export interface KeyInput {
     | 'volumeUp'
     | 'volumeDown'
 }
+/**
+ * The remote board's one app button, Open Closet. The board names no other app, so no other id is allowed.
+ */
 export interface OpenAppInput {
   action: 'openApp'
-  app: AppId
+  app: 'closet'
 }
 /**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
@@ -508,7 +534,7 @@ export interface SpeakerEvent {
   data: Volume
 }
 /**
- * First message from a remote. The pairing token comes from the QR code shown on the mirror (plan p. 18); its format is set in Phase 3.
+ * First message from a remote. Pairing by scanning a QR code on the mirror is the plan's (p. 18); that the QR carries this token is this build's design (Phase 0 choice), and its format is set in Phase 3.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "ControlHello".
@@ -517,7 +543,7 @@ export interface ControlHello {
   kind: 'hello'
   protocol: 'control'
   version: 1
-  pairingToken: string
+  pairingToken: PairingToken
 }
 /**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
@@ -528,10 +554,12 @@ export interface ControlInputMessage {
   input: Input
 }
 /**
+ * The host's refusal. To a hello, after which the host closes the socket: version, the hello names a version this host does not speak; bad-token, its pairing token is missing, malformed or wrong; invalid, it does not match ControlHello for another reason. To input: not-paired, the socket has had no welcome.
+ *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "ControlDenied".
  */
 export interface ControlDenied {
   kind: 'denied'
-  reason: 'bad-token' | 'version' | 'not-paired'
+  reason: 'bad-token' | 'version' | 'invalid' | 'not-paired'
 }

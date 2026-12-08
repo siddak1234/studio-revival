@@ -116,4 +116,43 @@ describe('mock services match their specs', () => {
     )
     expect(problem(await bad.json())).toBe(true)
   })
+
+  it('tryon: 400 for each case its spec lists: a missing field, a frame not a JPEG, an unknown item or color', async () => {
+    const problem = validator(
+      specFor('tryon'),
+      '/renders',
+      'post',
+      '400',
+      'application/problem+json',
+    )
+    const jpeg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' })
+    const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/jpeg' })
+    const form = (fields: Record<string, string | Blob>) => {
+      const data = new FormData()
+      for (const [name, value] of Object.entries(fields)) data.set(name, value)
+      return data
+    }
+    const cases: Array<[string, BodyInit]> = [
+      ['not multipart', 'frame=1'],
+      ['no frame', form({ itemId: 'wrap-dress', colorId: 'sage' })],
+      ['no itemId', form({ frame: jpeg, colorId: 'sage' })],
+      ['no colorId', form({ frame: jpeg, itemId: 'wrap-dress' })],
+      ['a frame that is not a JPEG', form({ frame: png, itemId: 'wrap-dress', colorId: 'sage' })],
+      ['an unknown color', form({ frame: jpeg, itemId: 'wrap-dress', colorId: 'nope' })],
+    ]
+    for (const [name, body] of cases) {
+      const response = await fetch(`${base}/tryon/renders`, { method: 'POST', body })
+      expect(response.status, name).toBe(400)
+      expect(response.headers.get('content-type'), name).toBe('application/problem+json')
+      expect(problem(await response.json()), name).toBe(true)
+    }
+  })
+
+  it('answers an unknown route with a 404 problem, and adds no CORS header of its own', async () => {
+    const response = await fetch(`${base}/catalog/nope`)
+    expect(response.status).toBe(404)
+    expect(response.headers.get('content-type')).toBe('application/problem+json')
+    expect(await response.json()).toMatchObject({ status: 404 })
+    expect(response.headers.get('access-control-allow-origin')).toBeNull()
+  })
 })

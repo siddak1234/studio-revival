@@ -5,7 +5,7 @@
   "type": "module",
   "description": "The home view: the shell that mounts the other apps (plan p. 8). Builds the one web bundle.",
   "scripts": {
-    "dev": "vite --port 5173 --strictPort",
+    "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run"

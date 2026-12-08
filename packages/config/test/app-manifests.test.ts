@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import Ajv2020 from 'ajv/dist/2020.js'
 import { describe, expect, it } from 'vitest'
@@ -13,8 +13,18 @@ const validate = new Ajv2020({ allErrors: true, strict: true }).compile(schema)
 describe('app manifests', () => {
   const apps = discoverApps(appsDir)
 
-  it('every app folder has a valid manifest', () => {
-    expect(apps.length).toBeGreaterThan(0)
+  it('every folder under apps/ has a manifest, so none drops out of the registry', () => {
+    const folders = readdirSync(appsDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map((entry) => entry.name)
+    expect(folders.length).toBeGreaterThan(0)
+    for (const folder of folders) {
+      expect(existsSync(join(appsDir, folder, 'app.manifest.json')), folder).toBe(true)
+    }
+    expect(apps).toHaveLength(folders.length)
+  })
+
+  it('every manifest is valid', () => {
     for (const app of apps) {
       const ok = validate(app.manifest)
       expect(ok, `${app.manifestPath}: ${JSON.stringify(validate.errors)}`).toBe(true)
@@ -29,8 +39,10 @@ describe('app manifests', () => {
     }
   })
 
-  it('exactly one shell, and every entry module exists', () => {
+  it('exactly one shell, and every other app has its entry module', () => {
     expect(apps.filter((a) => a.manifest.shell)).toHaveLength(1)
-    for (const app of apps) expect(existsSync(app.entryPath), app.entryPath).toBe(true)
+    for (const app of apps) {
+      if (!app.manifest.shell) expect(existsSync(app.entryPath), app.entryPath).toBe(true)
+    }
   })
 })

@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from '@playwright/test'
+import { devPorts } from '@studio/config/dev-ports'
 
 /**
  * The Phase 0 gate's "pnpm dev runs the shell on the Mac" (plan p. 21), as a test: it starts
@@ -13,7 +14,7 @@ export default defineConfig({
   forbidOnly: true,
   reporter: 'list',
   use: {
-    baseURL: 'http://localhost:5174',
+    baseURL: `http://localhost:${devPorts.preview}`,
     browserName: 'firefox',
     channel: 'firefox-beta',
     viewport: { width: 1200, height: 1000 },
@@ -21,7 +22,7 @@ export default defineConfig({
   webServer: {
     command: 'pnpm dev',
     cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    url: 'http://localhost:5174',
+    url: `http://localhost:${devPorts.preview}`,
     reuseExistingServer: false,
     timeout: 60_000,
   },

@@ -12,20 +12,19 @@ export interface ShellProps {
   apps: readonly ShellApp[]
   /** Subscribes to phone-remote input relayed by the host; returns an unsubscribe function. */
   onInput?: ((listener: (input: Input) => void) => () => void) | undefined
-  initial?: HomeState
 }
 
 /** The board's page count (its "pages" default). Paging itself is Phase 3 work. */
 const BOARD_PAGES = 2
 
 /** The home view: the shell that mounts the other apps (plan p. 8), drawn to the Home view board. */
-export default function Shell({ apps, onInput, initial = initialState }: ShellProps) {
+export default function Shell({ apps, onInput }: ShellProps) {
   const iconApps = useMemo(() => iconAppIds(apps), [apps])
   const appIds = useMemo(() => new Set(apps.map((app) => app.manifest.id)), [apps])
   const views = useMemo(() => new Map(apps.map((app) => [app.manifest.id, lazy(app.load)])), [apps])
   const [state, dispatch] = useReducer(
     (current: HomeState, input: Input) => step(current, input, iconApps, appIds),
-    initial,
+    initialState,
   )
   useEffect(() => onInput?.(dispatch), [onInput])
 

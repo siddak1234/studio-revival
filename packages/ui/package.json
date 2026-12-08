@@ -6,6 +6,7 @@
   "description": "Design system: tokens, components and motion, taken from the design boards (plan pp. 7, 10).",
   "exports": {
     ".": "./src/index.ts",
+    "./tokens": "./src/tokens.ts",
     "./fonts.css": "./src/fonts.css"
   },
   "scripts": {

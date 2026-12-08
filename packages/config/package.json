@@ -6,9 +6,9 @@
   "description": "Shared tsconfig, lint and formatting, and the build-time app registry (plan p. 7).",
   "exports": {
     "./tsconfig.base.json": "./tsconfig.base.json",
-    "./biome.base.json": "./biome.base.json",
     "./app-registry": "./vite/app-registry.ts",
     "./app-manifest": "./vite/app-manifest.ts",
+    "./dev-ports": "./vite/dev-ports.ts",
     "./app-manifest.schema.json": "./app-manifest.schema.json"
   },
   "scripts": {

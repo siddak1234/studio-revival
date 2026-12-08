@@ -1,8 +1,8 @@
 import type {
+  CapabilityDenied,
   CapabilityEvent,
   CapabilityFailure,
   CapabilityHello,
-  CapabilityMessage,
   CapabilityRequest,
   CapabilitySuccess,
   Input,
@@ -22,12 +22,34 @@ export type CapabilityResult<C extends CapabilityCall> = Extract<
 
 export type CapabilityErrorCode = CapabilityFailure['error']['code']
 
+/** Every error code, checked against the contract's list by the type. */
+const errorCodes = {
+  denied: true,
+  unsupported: true,
+  invalid: true,
+  unavailable: true,
+  internal: true,
+} satisfies Record<CapabilityErrorCode, true>
+
+const isErrorCode = (code: unknown): code is CapabilityErrorCode =>
+  typeof code === 'string' && Object.hasOwn(errorCodes, code)
+
 export class CapabilityError extends Error {
   readonly code: CapabilityErrorCode
   constructor(code: CapabilityErrorCode, message: string) {
     super(message)
     this.name = 'CapabilityError'
     this.code = code
+  }
+}
+
+/** The host refused the hello: it does not speak this version, or the hello was malformed. */
+export class CapabilityDeniedError extends Error {
+  readonly reason: CapabilityDenied['reason']
+  constructor(reason: CapabilityDenied['reason']) {
+    super(`the capability host refused hello: ${reason}`)
+    this.name = 'CapabilityDeniedError'
+    this.reason = reason
   }
 }
 
@@ -44,6 +66,23 @@ interface Pending {
   reject: (error: Error) => void
 }
 
+/** The fields of an incoming message the client reads, before it trusts any of them. */
+interface Incoming {
+  kind?: unknown
+  id?: unknown
+  ok?: unknown
+  capability?: unknown
+  op?: unknown
+  result?: unknown
+  error?: { code?: unknown; message?: unknown } | null
+  topic?: unknown
+  data?: unknown
+  reason?: unknown
+}
+
+const asIncoming = (message: unknown): Incoming =>
+  typeof message === 'object' && message !== null ? (message as Incoming) : {}
+
 /**
  * The web UI's only way to reach device features (CLAUDE.md: the UI never calls Android).
  * One client speaks for one app: its hello names the app, every request carries the app's id,
@@ -54,25 +93,45 @@ export class CapabilityClient {
   readonly #transport: Transport
   readonly #pending = new Map<string, Pending>()
   readonly #listeners = new Map<CapabilityTopic, Set<(data: unknown) => void>>()
+  readonly #closeListeners = new Set<() => void>()
+  #closed = false
   #nextId = 1
 
   private constructor(transport: Transport, app: string) {
     this.#transport = transport
     this.app = app
-    transport.onMessage((message) => this.#receive(message as CapabilityMessage))
+    transport.onMessage((message) => this.#receive(asIncoming(message)))
+    transport.onClose(() => this.#end('the connection to the capability host ended'))
   }
 
-  /** Says hello for `app` and resolves once the host answers with welcome. */
+  /**
+   * Says hello for `app` and resolves once the host answers with welcome. Rejects with
+   * CapabilityDeniedError if the host refuses the hello, and with an Error if the connection
+   * ends or the host does not answer within `timeoutMs`.
+   */
   static connect(transport: Transport, app: string, timeoutMs = 5000): Promise<CapabilityClient> {
     return new Promise((resolve, reject) => {
-      const off = transport.onMessage((message) => {
-        if ((message as { kind?: unknown }).kind !== 'welcome') return
+      const done = () => {
         clearTimeout(timer)
-        off()
-        resolve(new CapabilityClient(transport, app))
+        offMessage()
+        offClose()
+      }
+      const offMessage = transport.onMessage((raw) => {
+        const message = asIncoming(raw)
+        if (message.kind === 'welcome') {
+          done()
+          resolve(new CapabilityClient(transport, app))
+        } else if (message.kind === 'denied') {
+          done()
+          reject(new CapabilityDeniedError(message.reason === 'version' ? 'version' : 'invalid'))
+        }
+      })
+      const offClose = transport.onClose(() => {
+        done()
+        reject(new Error('the capability host closed the connection before welcome'))
       })
       const timer = setTimeout(() => {
-        off()
+        done()
         reject(new Error('the capability host did not answer hello'))
       }, timeoutMs)
       const hello: CapabilityHello = { kind: 'hello', protocol: 'capability', version: 1, app }
@@ -82,9 +141,15 @@ export class CapabilityClient {
 
   /**
    * Sends one request; resolves with its result or rejects with a CapabilityError. An answer
-   * that echoes another capability or op than the request's is rejected as `internal`.
+   * that echoes another capability or op than the request's, or that is malformed, is rejected
+   * as `internal`; a call the connection's end cuts off, or made after it, as `unavailable`.
    */
   call<C extends CapabilityCall>(call: C): Promise<CapabilityResult<C>> {
+    if (this.#closed) {
+      return Promise.reject(
+        new CapabilityError('unavailable', 'the connection to the capability host has ended'),
+      )
+    }
     const id = String(this.#nextId++)
     const request = { ...call, kind: 'request', id, app: this.app } as CapabilityRequest
     return new Promise((resolve, reject) => {
@@ -151,35 +216,68 @@ export class CapabilityClient {
     return this.on('control', listener)
   }
 
-  close(): void {
-    for (const pending of this.#pending.values()) {
-      pending.reject(new CapabilityError('unavailable', 'the client was closed'))
+  /**
+   * Calls `listener` once when the connection ends, from either side, so the caller can show it
+   * and reconnect. If it has already ended, `listener` is called soon after. Returns an
+   * unsubscribe function.
+   */
+  onClose(listener: () => void): () => void {
+    if (this.#closed) {
+      queueMicrotask(listener)
+      return () => {}
     }
-    this.#pending.clear()
+    this.#closeListeners.add(listener)
+    return () => this.#closeListeners.delete(listener)
+  }
+
+  close(): void {
+    this.#end('the client was closed')
     this.#transport.close()
   }
 
-  #receive(message: CapabilityMessage): void {
+  #end(reason: string): void {
+    if (this.#closed) return
+    this.#closed = true
+    for (const pending of this.#pending.values()) {
+      pending.reject(new CapabilityError('unavailable', reason))
+    }
+    this.#pending.clear()
+    for (const listener of [...this.#closeListeners]) listener()
+    this.#closeListeners.clear()
+  }
+
+  #receive(message: Incoming): void {
     if (message.kind === 'response') {
+      if (typeof message.id !== 'string') return
       const pending = this.#pending.get(message.id)
       if (!pending) return
       this.#pending.delete(message.id)
-      if (!message.ok) {
-        pending.reject(new CapabilityError(message.error.code, message.error.message))
-      } else if (message.capability !== pending.capability || message.op !== pending.op) {
+      if (message.ok === false) {
+        const code = message.error?.code
+        pending.reject(
+          isErrorCode(code)
+            ? new CapabilityError(code, String(message.error?.message ?? ''))
+            : new CapabilityError('internal', 'the host sent a malformed failure'),
+        )
+      } else if (
+        message.ok === true &&
+        message.capability === pending.capability &&
+        message.op === pending.op
+      ) {
+        pending.resolve(message.result)
+      } else {
         pending.reject(
           new CapabilityError(
             'internal',
-            `the host answered ${pending.capability}.${pending.op} with ${message.capability}.${message.op}`,
+            `the host answered ${pending.capability}.${pending.op} with ${String(message.capability)}.${String(message.op)}`,
           ),
         )
-      } else {
-        pending.resolve(message.result)
       }
       return
     }
     if (message.kind === 'event') {
-      for (const listener of this.#listeners.get(message.topic) ?? []) listener(message.data)
+      const listeners = this.#listeners.get(message.topic as CapabilityTopic)
+      for (const listener of [...(listeners ?? [])]) listener(message.data)
     }
   }
 }

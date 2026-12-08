@@ -83,9 +83,27 @@ describe('remote navigation', () => {
     expect(run([{ action: 'select' }], gallery)).toEqual(gallery)
   })
 
-  it("opens a registered app by id (the remote board's Open Closet) and ignores unknown ids", () => {
+  it("opens Closet on the remote board's Open Closet, if a Closet app is registered", () => {
     expect(run([{ action: 'openApp', app: 'closet' }]).open).toBe('closet')
-    expect(run([{ action: 'openApp', app: 'nope' }])).toEqual(initialState)
+    const withoutCloset = new Set([...appIds].filter((id) => id !== 'closet'))
+    expect(step(initialState, { action: 'openApp', app: 'closet' }, iconApps, withoutCloset)).toBe(
+      initialState,
+    )
+  })
+
+  it('does nothing yet on Play or pause, Voice and volume, at home or in an app', () => {
+    const idle: Input[] = [
+      { action: 'playPause' },
+      { action: 'voice' },
+      { action: 'volumeUp' },
+      { action: 'volumeDown' },
+    ]
+    const home = { focus: at('Clock'), open: null }
+    const inApp = { focus: at('Clock'), open: 'clock' }
+    for (const input of idle) {
+      expect(run([input], home), input.action).toEqual(home)
+      expect(run([input], inApp), input.action).toEqual(inApp)
+    }
   })
 })
 

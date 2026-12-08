@@ -1,12 +1,16 @@
 /**
- * How a client reaches its host. The UI talks to glass-host's local WebSocket server (decision 12);
- * nothing above this interface knows which engine or which socket carries the messages, which is
- * what keeps "swap the engine and the UI is unaffected" (plan p. 6) true.
+ * How a client reaches its host. glass-host serves both contracts over one local WebSocket server
+ * (decision 12), so a real transport is a WebSocket; tests use memoryPair. The clients see only
+ * this interface, which keeps the plan's "Swap GeckoView for an updated WebView, or the whole
+ * host, and the UI is unaffected" (p. 6) a matter for this file.
  */
 export interface Transport {
+  /** Sends one message; a message sent after the connection ended is dropped, as on a socket. */
   send(message: unknown): void
   /** Subscribes to parsed incoming messages; returns an unsubscribe function. */
   onMessage(listener: (message: unknown) => void): () => void
+  /** Subscribes to the end of the connection, from either side; returns an unsubscribe function. */
+  onClose(listener: () => void): () => void
   close(): void
 }
 
@@ -14,67 +18,104 @@ export interface Transport {
 export function connectWebSocket(url: string, timeoutMs = 5000): Promise<Transport> {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url)
-    const listeners = new Set<(message: unknown) => void>()
+    const messageListeners = new Set<(message: unknown) => void>()
+    const closeListeners = new Set<() => void>()
     const timer = setTimeout(() => {
       socket.close()
       reject(new Error(`timed out connecting to ${url}`))
     }, timeoutMs)
     socket.addEventListener('message', (event) => {
-      if (typeof event.data !== 'string') return
+      // The contract carries JSON in text frames only (glass.schema.json).
+      if (typeof event.data !== 'string') {
+        socket.close()
+        return
+      }
       let message: unknown
       try {
         message = JSON.parse(event.data)
       } catch {
         return
       }
-      for (const listener of listeners) listener(message)
+      for (const listener of [...messageListeners]) listener(message)
     })
+    socket.addEventListener(
+      'close',
+      () => {
+        clearTimeout(timer)
+        // Before 'open' this is a failed connection; after it, the promise is already settled.
+        reject(new Error(`could not connect to ${url}`))
+        messageListeners.clear()
+        for (const listener of [...closeListeners]) listener()
+        closeListeners.clear()
+      },
+      { once: true },
+    )
     socket.addEventListener(
       'open',
       () => {
         clearTimeout(timer)
         resolve({
-          send: (message) => socket.send(JSON.stringify(message)),
+          send: (message) => {
+            if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
+          },
           onMessage: (listener) => {
-            listeners.add(listener)
-            return () => listeners.delete(listener)
+            messageListeners.add(listener)
+            return () => messageListeners.delete(listener)
+          },
+          onClose: (listener) => {
+            closeListeners.add(listener)
+            return () => closeListeners.delete(listener)
           },
           close: () => socket.close(),
         })
       },
       { once: true },
     )
-    socket.addEventListener(
-      'error',
-      () => {
-        clearTimeout(timer)
-        reject(new Error(`could not connect to ${url}`))
-      },
-      { once: true },
-    )
   })
 }
 
-/** Two transports wired to each other, for tests. Delivery is asynchronous, like a socket. */
+interface End {
+  messages: Set<(message: unknown) => void>
+  closes: Set<() => void>
+}
+
+/**
+ * Two transports wired to each other, for tests. Delivery is asynchronous and in order, like a
+ * socket: closing either end ends both, after the messages already sent.
+ */
 export function memoryPair(): [Transport, Transport] {
-  const make = (peer: () => Set<(message: unknown) => void>) => {
-    const listeners = new Set<(message: unknown) => void>()
-    const transport: Transport = {
-      send: (message) => {
-        const copy: unknown = JSON.parse(JSON.stringify(message))
-        queueMicrotask(() => {
-          for (const listener of peer()) listener(copy)
-        })
-      },
-      onMessage: (listener) => {
-        listeners.add(listener)
-        return () => listeners.delete(listener)
-      },
-      close: () => listeners.clear(),
-    }
-    return { transport, listeners }
-  }
-  const a = make(() => b.listeners)
-  const b = make(() => a.listeners)
-  return [a.transport, b.transport]
+  let open = true
+  const ends: [End, End] = [
+    { messages: new Set(), closes: new Set() },
+    { messages: new Set(), closes: new Set() },
+  ]
+  const make = (self: End, peer: End): Transport => ({
+    send: (message) => {
+      if (!open) return
+      const copy: unknown = JSON.parse(JSON.stringify(message))
+      queueMicrotask(() => {
+        for (const listener of [...peer.messages]) listener(copy)
+      })
+    },
+    onMessage: (listener) => {
+      self.messages.add(listener)
+      return () => self.messages.delete(listener)
+    },
+    onClose: (listener) => {
+      self.closes.add(listener)
+      return () => self.closes.delete(listener)
+    },
+    close: () => {
+      if (!open) return
+      open = false
+      queueMicrotask(() => {
+        for (const end of ends) {
+          end.messages.clear()
+          for (const listener of [...end.closes]) listener()
+          end.closes.clear()
+        }
+      })
+    },
+  })
+  return [make(ends[0], ends[1]), make(ends[1], ends[0])]
 }

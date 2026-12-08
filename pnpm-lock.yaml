@@ -402,6 +402,9 @@ importers:
       '@studio/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@studio/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       ajv:
         specifier: 8.20.0
         version: 8.20.0

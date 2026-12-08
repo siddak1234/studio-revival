@@ -8,7 +8,10 @@ export type { AppManifest }
 export interface DiscoveredApp {
   manifest: AppManifest
   manifestPath: string
-  /** Absolute path of the module that default-exports the app's root component. */
+  /**
+   * Absolute path of the app's src/index.tsx, which default-exports its root component. Unused
+   * for the shell, which boots from its own index.html.
+   */
   entryPath: string
 }
 
@@ -26,7 +29,7 @@ export function discoverApps(appsDir: string): DiscoveredApp[] {
       return {
         manifest,
         manifestPath,
-        entryPath: join(root, d.name, manifest.entry ?? 'src/index.tsx'),
+        entryPath: join(root, d.name, 'src/index.tsx'),
       }
     })
     .sort((a, b) => a.manifest.id.localeCompare(b.manifest.id))

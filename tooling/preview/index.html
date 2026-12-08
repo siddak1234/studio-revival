@@ -20,13 +20,12 @@
         flex: 1;
         overflow: hidden;
       }
-      /* No touch on the glass (plan p. 13), so the preview takes no pointer input either. */
+      /* No touch on the glass (plan p. 13), so the preview takes no pointer input either.
+         src/main.ts sets the frame's size from the design tokens (the panel's 1080x1920). */
       #glass {
         position: absolute;
         top: 0;
         left: 50%;
-        width: 1080px;
-        height: 1920px;
         border: 0;
         transform-origin: top center;
         pointer-events: none;
