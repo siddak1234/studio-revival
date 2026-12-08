@@ -114,10 +114,11 @@ export function memoryPair(): [Transport, Transport] {
       return () => self.closes.delete(listener)
     },
     close: () => {
-      if (!open) return
-      open = false
+      // This end receives nothing more, also when the other end closed first.
       self.closed = true
       self.messages.clear()
+      if (!open) return
+      open = false
       queueMicrotask(() => {
         for (const end of ends) {
           end.messages.clear()

@@ -187,8 +187,8 @@ export function createMockHost(options: MockHostOptions) {
           ok: false,
           error: { code, message: withinLimit(message) },
         })
-      // Set once this session closes its socket: a ws socket still delivers frames that arrive
-      // while it closes, and none of them may act.
+      // Set once this session closes its socket: from then on it acts on nothing, whatever its
+      // connection still delivers (serveMockHost also drops frames once a socket is closing).
       let ended = false
       const end = () => {
         ended = true
@@ -260,9 +260,9 @@ export function createMockHost(options: MockHostOptions) {
       }
       return {
         receive(message) {
+          if (ended) return
           const isHello = (message as { kind?: unknown } | null)?.kind === 'hello'
           // After welcome the host sends the remote nothing: a second hello closes the socket.
-          if (ended) return
           if (paired && isHello) return end()
           if (!isControlMessage(message)) {
             if (isHello) refuse(controlRefusal(message as RefusedHello))

@@ -5,10 +5,11 @@ import { MESSAGE_LIMITS } from '@studio/bridge'
 import type { AppManifest } from '@studio/config/app-manifest'
 import { discoverApps } from '@studio/config/app-registry'
 import { defaultAllowedOrigins, type Plugin } from 'vite'
-import { WebSocketServer } from 'ws'
+import { WebSocket, WebSocketServer } from 'ws'
 import { DEV_PAIRING_TOKEN } from '../shared.ts'
 import { type Connection, createMockHost, type MockHost, requestIdOf } from './host.ts'
 import { servicesMiddleware } from './services.ts'
+import { requestTarget } from './target.ts'
 
 const appsDir = fileURLToPath(new URL('../../../apps', import.meta.url))
 
@@ -23,18 +24,6 @@ export function fromThisMac(request: IncomingMessage): boolean {
   return (
     loopbackHost.test(host ?? '') && (origin === undefined || defaultAllowedOrigins.test(origin))
   )
-}
-
-/**
- * The path a request names, in origin form (/ui) or absolute form (http://host/ui), or null
- * when its target does not parse as either (for example //).
- */
-function pathOf(target: string | undefined): string | null {
-  try {
-    return new URL(target ?? '/', 'http://localhost').pathname
-  } catch {
-    return null
-  }
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -62,7 +51,7 @@ export function serveMockHost(
   }
   server.on('upgrade', (request, socket, head) => {
     try {
-      const path = pathOf(request.url)
+      const path = requestTarget(request.url)?.path
       if (path !== '/ui' && path !== '/remote') return
       if (!fromThisMac(request)) {
         socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
@@ -79,6 +68,9 @@ export function serveMockHost(
         }
         const session = path === '/ui' ? host.connectUi(connection) : host.connectRemote(connection)
         ws.on('message', (data, isBinary) => {
+          // ws still delivers frames that arrive while a socket closes. Once this one is closing,
+          // whoever closed it (the session, a close below, or ws for a bad frame), none may act.
+          if (ws.readyState !== WebSocket.OPEN) return
           // The contract carries JSON in text frames only (glass.schema.json).
           if (isBinary) return ws.close(1003, 'text frames only')
           let message: unknown

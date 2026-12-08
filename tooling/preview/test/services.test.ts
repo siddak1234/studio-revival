@@ -197,8 +197,8 @@ describe('mock services, edge cases', () => {
     expect(status).toBe(200)
   })
 
-  it.each(['//', 'http://[::1/x'])(
-    'passes the request target %s, which does not parse, to the next handler',
+  it.each(['//', '//x/api/catalog/categories', 'http://[::1/x'])(
+    'passes the request target %s, which names no /api/ path, to the next handler',
     (target) => {
       let passed = false
       servicesMiddleware()({ url: target } as IncomingMessage, {} as ServerResponse, () => {

@@ -6,7 +6,8 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  // The one web bundle (decision 14, docs/plan/README.md): every app under apps/ is found through its manifest.
+  // The one web bundle (decision 14, docs/plan/README.md): every app under apps/ is found through
+  // its manifest.
   plugins: [
     react(),
     appRegistry({ appsDir: fileURLToPath(new URL('..', import.meta.url)) }),

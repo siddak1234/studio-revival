@@ -307,6 +307,7 @@ function welcoming(host: Transport) {
 /** A transport that never answers and records what connect leaves behind. */
 function silentStub() {
   const listeners = new Set<(message: unknown) => void>()
+  const closes = new Set<() => void>()
   const state = { closed: false }
   const transport: Transport = {
     send: () => {},
@@ -314,12 +315,15 @@ function silentStub() {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    onClose: () => () => {},
+    onClose: (listener) => {
+      closes.add(listener)
+      return () => closes.delete(listener)
+    },
     close: () => {
       state.closed = true
     },
   }
-  return { transport, listeners, state }
+  return { transport, listeners, closes, state }
 }
 
 /** Settles `promise` into a flag, so a test can see whether it has settled yet. */
@@ -401,11 +405,12 @@ describe('CapabilityClient when the connection ends or the host misbehaves', () 
   })
 
   it('leaves no listener behind when the host never answers, so a late welcome reaches nobody', async () => {
-    const { transport, listeners, state } = silentStub()
+    const { transport, listeners, closes, state } = silentStub()
     await expect(CapabilityClient.connect(transport, 'clock', 10)).rejects.toThrow(
       'did not answer hello',
     )
     expect(listeners.size).toBe(0)
+    expect(closes.size).toBe(0)
     expect(state.closed).toBe(true)
   })
 
@@ -565,11 +570,12 @@ describe('ControlClient when the session ends', () => {
   })
 
   it('leaves no listener behind when the mirror never answers, and waits five seconds by default', async () => {
-    const { transport, listeners, state } = silentStub()
+    const { transport, listeners, closes, state } = silentStub()
     await expect(ControlClient.connect(transport, 'token', 10)).rejects.toThrow(
       'did not answer hello',
     )
     expect(listeners.size).toBe(0)
+    expect(closes.size).toBe(0)
     expect(state.closed).toBe(true)
     vi.useFakeTimers()
     try {
@@ -689,5 +695,16 @@ describe('memoryPair', () => {
     a.onMessage((message) => late.push(message))
     await tick()
     expect(late).toEqual([])
+  })
+
+  it('delivers nothing to an end that closes after its peer, not even what the peer sent first', async () => {
+    const [a, b] = memoryPair()
+    const toB: unknown[] = []
+    a.send('queued before either closed')
+    a.close()
+    b.close()
+    b.onMessage((message) => toB.push(message))
+    await tick()
+    expect(toB).toEqual([])
   })
 })

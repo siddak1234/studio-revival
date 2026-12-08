@@ -4,19 +4,23 @@ import { connectShell } from '../src/connect.ts'
 
 /**
  * A host for the shell: each socket it opens answers hello with `answer` (welcome by default),
- * and `drop()` closes the newest socket.
+ * `drop()` closes the newest socket, and `closes()` counts the sockets that have ended.
  */
 function host(answer: () => object = () => ({ kind: 'welcome', version: 1 })) {
   const ends: Transport[] = []
+  let closes = 0
   const open = vi.fn(async (_url: string) => {
     const [page, end] = memoryPair()
     end.onMessage((message) => {
       if ((message as { kind?: string }).kind === 'hello') end.send(answer())
     })
+    end.onClose(() => {
+      closes++
+    })
     ends.push(end)
     return page
   })
-  return { open, drop: () => ends.at(-1)?.close() }
+  return { open, drop: () => ends.at(-1)?.close(), closes: () => closes }
 }
 
 const settle = () => vi.advanceTimersByTimeAsync(0)
@@ -92,17 +96,24 @@ describe('connectShell', () => {
 
   it('logs each outage once, and tries again every second by default', async () => {
     let away = true
+    let attempts = 0
     const mirror = host()
     const stop = connectShell({
       address: 'ws://x/ui',
       render: () => {},
-      open: (url) => (away ? Promise.reject(new Error('could not connect')) : mirror.open(url)),
+      open: (url) => {
+        attempts++
+        return away ? Promise.reject(new Error('could not connect')) : mirror.open(url)
+      },
     })
     await settle()
     await vi.advanceTimersByTimeAsync(999)
+    // No second attempt before a full second has passed.
+    expect(attempts).toBe(1)
     expect(logged).toHaveBeenCalledTimes(1)
     away = false
     await vi.advanceTimersByTimeAsync(1)
+    expect(attempts).toBe(2)
     expect(mirror.open).toHaveBeenCalledTimes(1)
     // A second outage: the connection drops and the host stays away.
     away = true
@@ -131,6 +142,7 @@ describe('connectShell', () => {
     stop()
     await settle()
     await vi.advanceTimersByTimeAsync(100)
+    expect(mirror.closes()).toBe(1)
     expect(drawn.at(-1)).toBeNull()
     expect(mirror.open).toHaveBeenCalledTimes(1)
   })
