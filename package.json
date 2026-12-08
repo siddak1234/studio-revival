@@ -13,7 +13,7 @@
     "test:visual": "pnpm --filter @studio/visual-regression run test:visual",
     "test:e2e": "pnpm --filter @studio/preview run test:e2e",
     "typecheck": "pnpm -r --if-present run typecheck",
-    "lint": "biome check .",
+    "lint": "biome check . && pnpm -r --if-present run lint",
     "format": "biome format --write .",
     "gen": "pnpm --filter @studio/bridge run gen",
     "wasm": "node -e \"console.error('pnpm wasm: native/rust holds no code yet. Whether and when Rust enters is decision 22 (docs/plan/README.md).'); process.exit(1)\"",

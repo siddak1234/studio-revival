@@ -1,0 +1,908 @@
+{
+  "categories": [
+    {
+      "id": "dresses",
+      "label": "Dresses",
+      "items": [
+        {
+          "id": "wrap-dress",
+          "name": "Wrap Dress",
+          "shortName": "Wrap",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        },
+        {
+          "id": "slip-dress",
+          "name": "Slip Dress",
+          "shortName": "Slip",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        },
+        {
+          "id": "shirt-dress",
+          "name": "Shirt Dress",
+          "shortName": "Shirt",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        },
+        {
+          "id": "knit-dress",
+          "name": "Knit Dress",
+          "shortName": "Knit",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tops",
+      "label": "Tops",
+      "items": [
+        {
+          "id": "crew-tee",
+          "name": "Crew Tee",
+          "shortName": "Tee",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        },
+        {
+          "id": "tank-top",
+          "name": "Tank Top",
+          "shortName": "Tank",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        },
+        {
+          "id": "poplin-blouse",
+          "name": "Poplin Blouse",
+          "shortName": "Blouse",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        },
+        {
+          "id": "knit-top",
+          "name": "Knit Top",
+          "shortName": "Knit",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bottoms",
+      "label": "Bottoms",
+      "items": [
+        {
+          "id": "tailored-trouser",
+          "name": "Tailored Trouser",
+          "shortName": "Trouser",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        },
+        {
+          "id": "straight-jean",
+          "name": "Straight Jean",
+          "shortName": "Jean",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        },
+        {
+          "id": "pleated-short",
+          "name": "Pleated Short",
+          "shortName": "Short",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        },
+        {
+          "id": "midi-skirt",
+          "name": "Midi Skirt",
+          "shortName": "Skirt",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shoes",
+      "label": "Shoes",
+      "items": [
+        {
+          "id": "court-sneaker",
+          "name": "Court Sneaker",
+          "shortName": "Sneaker",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        },
+        {
+          "id": "ankle-boot",
+          "name": "Ankle Boot",
+          "shortName": "Boot",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        },
+        {
+          "id": "ballet-flat",
+          "name": "Ballet Flat",
+          "shortName": "Flat",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        },
+        {
+          "id": "slide-sandal",
+          "name": "Slide Sandal",
+          "shortName": "Sandal",
+          "price": null,
+          "colors": [
+            {
+              "id": "black",
+              "label": "Black",
+              "hex": "#1c1c1e"
+            },
+            {
+              "id": "navy",
+              "label": "Navy",
+              "hex": "#26385e"
+            },
+            {
+              "id": "sage",
+              "label": "Sage",
+              "hex": "#7d9a76"
+            },
+            {
+              "id": "clay",
+              "label": "Clay",
+              "hex": "#c8613c"
+            },
+            {
+              "id": "bone",
+              "label": "Bone",
+              "hex": "#e4dccf"
+            }
+          ],
+          "sizes": [
+            {
+              "id": "xs",
+              "label": "XS"
+            },
+            {
+              "id": "s",
+              "label": "S"
+            },
+            {
+              "id": "m",
+              "label": "M"
+            },
+            {
+              "id": "l",
+              "label": "L"
+            },
+            {
+              "id": "xl",
+              "label": "XL"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

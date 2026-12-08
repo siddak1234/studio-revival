@@ -28,6 +28,14 @@
 
 "real specs read off the device; nothing flashed" (p. 21). The roadmap figure words it "real specs read off the unit" (p. 20); the run flow, "board confirmed, read-only" (p. 18).
 
+## Status
+
+*2026-12-08:* ready on the Mac; waiting on the Mirror.
+
+- **Done without the unit.** adb and fastboot (Homebrew `android-platform-tools`) and scrcpy 5.0.1 are installed. lulu-mirror-software-only, at commit `efddcbd` (2026-10-20), was read before running it: at that commit `doctor` checks only the Mac, and `devices`, `inspect` and `verify` only read. Its `doctor` reports this Mac ready for inspection. `device/provisioning/readout.py` reads what `inspect` and `verify` do not; it is tested against a fake adb. The steps, in order: [device/provisioning/README.md](../../device/provisioning/README.md).
+- **Waiting on the owner.** The back label's FCC ID; the Mirror on micro-USB; whether the "Allow USB debugging?" dialog appears on the glass. If it does not, Phase 1 stops at [decision 2](README.md#decisions-for-the-owner).
+- **Gate:** not passed. Nothing has been read off the device yet, and nothing has been written to it.
+
 ## Research that bears on this section
 
 Details, URLs and quotes: [docs/research/findings.md](../research/findings.md).
