@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { appWindow, color } from './apple.ts'
+import { appWindow, color, focusRing } from './apple.ts'
 import { Icon, type IconName } from './icons.tsx'
 import { rail } from './tokens.ts'
 
@@ -84,7 +84,16 @@ export interface OrnamentItem {
  * A visionOS tab bar: a pill of glass at the window's leading edge, drawn as the home view's rail
  * (tokens.ts, rail), the selected tab white.
  */
-export function Ornament({ items, active }: { items: readonly OrnamentItem[]; active: string }) {
+export function Ornament({
+  items,
+  active,
+  focused = false,
+}: {
+  items: readonly OrnamentItem[]
+  active: string
+  /** Whether the remote's focus is on the tab bar: the selected tab then wears the focus ring. */
+  focused?: boolean
+}) {
   const { item } = rail
   const pitch = item.size + 4
   const height = item.left * 2 + item.size * items.length + 4 * (items.length - 1)
@@ -120,6 +129,7 @@ export function Ornament({ items, active }: { items: readonly OrnamentItem[]; ac
                 color: selected ? item.activeGlyph : item.glyph,
                 display: 'grid',
                 placeItems: 'center',
+                ...focusRing(focused && selected),
               }}
             >
               <Icon name={tab.icon} size={28} />

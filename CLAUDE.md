@@ -22,7 +22,7 @@ author exploit code here.
   WebView. Never assume the stock Android 6 WebView can run the UI.
 
 ## Tracks and their folders
-- A UI/web .......... apps/, packages/ui, packages/bridge
+- A UI/web .......... apps/, packages/ui, packages/bridge, packages/data
 - B device/platform . device/
 - C vision/ML ....... native/rust; the try-on phase, planned later, plans the rest
 - D backend/data .... services/ (none at present; added only when a phase needs a server)

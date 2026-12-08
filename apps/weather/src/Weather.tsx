@@ -1,32 +1,57 @@
+import type { Forecast } from '@studio/data'
 import { AppWindow, Card, color, Icon, numerals, pt, Segmented, type } from '@studio/ui'
-import type { WeatherSample } from './sample.ts'
 
 const padding = pt(20)
 
+/** What the Weather window shows: the forecast, or why there is none yet. */
+export type Loaded =
+  | { state: 'loading' }
+  | { state: 'ready'; forecast: Forecast }
+  | { state: 'failed'; reason: string }
+
 /** The Weather app's window: the iPhone app's layout, its glass cards on black. */
-export function Weather({ sample }: { sample: WeatherSample }) {
+export function Weather({ loaded }: { loaded: Loaded }) {
   return (
     <AppWindow label="Weather">
-      <div style={{ padding: `${pt(26)}px ${padding}px` }}>
-        <Now sample={sample} />
-        <Hourly sample={sample} />
-        <Daily sample={sample} />
-      </div>
+      {loaded.state === 'ready' ? (
+        <div style={{ padding: `${pt(26)}px ${padding}px` }}>
+          <Now forecast={loaded.forecast} />
+          <Hourly forecast={loaded.forecast} />
+          <Daily forecast={loaded.forecast} />
+        </div>
+      ) : (
+        <div
+          style={{
+            height: '100%',
+            display: 'grid',
+            placeContent: 'center',
+            textAlign: 'center',
+            padding,
+          }}
+        >
+          <div style={type.title3}>
+            {loaded.state === 'loading' ? 'Finding the weather…' : 'Weather is unavailable'}
+          </div>
+          {loaded.state === 'failed' ? (
+            <div style={{ ...type.subhead, color: color.secondaryLabel, marginTop: pt(8) }}>
+              {loaded.reason}
+            </div>
+          ) : null}
+        </div>
+      )}
     </AppWindow>
   )
 }
 
-function Now({ sample }: { sample: WeatherSample }) {
+function Now({ forecast }: { forecast: Forecast }) {
   return (
     <header style={{ textAlign: 'center' }}>
-      <div style={{ ...type.footnote, fontWeight: 600, letterSpacing: '0.06em' }}>
-        {sample.label}
-      </div>
-      <h1 style={{ ...type.title1, margin: 0 }}>{sample.place}</h1>
-      <div style={{ ...numerals(84), marginLeft: pt(18) }}>{sample.temperature}°</div>
-      <div style={{ ...type.title3, fontWeight: 500, marginTop: pt(6) }}>{sample.condition}</div>
+      <div style={{ ...type.footnote, fontWeight: 600, letterSpacing: '0.06em' }}>MY LOCATION</div>
+      <h1 style={{ ...type.title1, margin: 0 }}>{forecast.place}</h1>
+      <div style={{ ...numerals(84), marginLeft: pt(18) }}>{forecast.temperature}°</div>
+      <div style={{ ...type.title3, fontWeight: 500, marginTop: pt(6) }}>{forecast.condition}</div>
       <div style={{ ...type.title3, fontWeight: 500 }}>
-        H:{sample.high}° L:{sample.low}°
+        H:{forecast.high}° L:{forecast.low}°
       </div>
     </header>
   )
@@ -44,7 +69,7 @@ function Hour({ hour }: { hour: string }) {
   )
 }
 
-function Hourly({ sample }: { sample: WeatherSample }) {
+function Hourly({ forecast }: { forecast: Forecast }) {
   return (
     <Card style={{ marginTop: pt(24), padding: `${pt(14)}px ${pt(16)}px ${pt(16)}px` }}>
       <div style={{ display: 'flex', alignItems: 'center' }}>
@@ -62,9 +87,9 @@ function Hourly({ sample }: { sample: WeatherSample }) {
         />
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: pt(14) }}>
-        {sample.hourly.map((hour) => (
+        {forecast.hourly.map((hour) => (
           <div
-            key={hour.hour}
+            key={hour.label}
             style={{
               display: 'flex',
               flexDirection: 'column',
@@ -74,7 +99,7 @@ function Hourly({ sample }: { sample: WeatherSample }) {
             }}
           >
             <span style={{ ...type.subhead, fontWeight: 600 }}>
-              <Hour hour={hour.hour} />
+              <Hour hour={hour.label} />
             </span>
             <Icon name={hour.icon} size={pt(28)} />
             <span style={{ ...type.title3, fontWeight: 500 }}>{hour.temperature}°</span>
@@ -88,15 +113,15 @@ function Hourly({ sample }: { sample: WeatherSample }) {
 /** The range bar's colours, cool to warm, as iOS colours a day's span of temperatures. */
 const warmth = 'linear-gradient(90deg,#64d2ff,#30d158 35%,#ffd60a 65%,#ff9f0a)'
 
-function Daily({ sample }: { sample: WeatherSample }) {
-  const lowest = Math.min(...sample.daily.map((day) => day.low))
-  const highest = Math.max(...sample.daily.map((day) => day.high))
+function Daily({ forecast }: { forecast: Forecast }) {
+  const lowest = Math.min(...forecast.daily.map((day) => day.low))
+  const highest = Math.max(...forecast.daily.map((day) => day.high))
   const at = (temperature: number) => (temperature - lowest) / (highest - lowest)
   return (
     <Card style={{ marginTop: pt(14) }}>
-      {sample.daily.map((day, index) => (
+      {forecast.daily.map((day, index) => (
         <div
-          key={day.day}
+          key={day.label}
           style={{
             ...type.title3,
             fontWeight: 500,
@@ -105,10 +130,10 @@ function Daily({ sample }: { sample: WeatherSample }) {
             height: pt(46),
             margin: `0 ${pt(16)}px`,
             borderBottom:
-              index === sample.daily.length - 1 ? undefined : `1.5px solid ${color.separator}`,
+              index === forecast.daily.length - 1 ? undefined : `1.5px solid ${color.separator}`,
           }}
         >
-          <span style={{ width: pt(78) }}>{day.day}</span>
+          <span style={{ width: pt(78) }}>{day.label}</span>
           <Icon name={day.icon} size={pt(26)} />
           <span style={{ width: pt(54), textAlign: 'right', color: color.secondaryLabel }}>
             {day.low}°
@@ -136,7 +161,7 @@ function Daily({ sample }: { sample: WeatherSample }) {
               <span
                 style={{
                   position: 'absolute',
-                  left: `calc(${at(sample.temperature) * 100}% - ${pt(4)}px)`,
+                  left: `calc(${at(forecast.temperature) * 100}% - ${pt(4)}px)`,
                   top: pt(-1.5),
                   width: pt(8),
                   height: pt(8),

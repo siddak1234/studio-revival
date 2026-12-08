@@ -1,4 +1,5 @@
 import { test as base, expect } from '@playwright/test'
+import { RECORDED_SERVICES, recordedAnswer } from '@studio/data/testing'
 import { type HostAddresses, hostAddresses } from '../src/host.ts'
 
 /** The host a config points the harness at (playwright.glass-host.config.ts), or null for its own mock host. */
@@ -11,6 +12,8 @@ interface HarnessFixtures {
   harness: string
   /** Checks after each test that the pages joined `host`, and no other. */
   joinsHost: undefined
+  /** Answers the web services the apps call with recorded answers: no scenario reaches the internet. */
+  recordedServices: undefined
 }
 
 /**
@@ -33,6 +36,20 @@ export const test = base.extend<HostOption & HarnessFixtures>({
       // Vite's own sockets, for hot reload, are at /.
       const joined = opened.filter((url) => ['/ui', '/remote'].includes(new URL(url).pathname))
       expect(new Set(joined)).toEqual(new Set([expected.ui, expected.remote]))
+    },
+    { auto: true },
+  ],
+  recordedServices: [
+    async ({ page }, use) => {
+      for (const pattern of RECORDED_SERVICES) {
+        await page.route(pattern, (route) => {
+          const answer = recordedAnswer(route.request().url())
+          return answer === null
+            ? route.fulfill({ status: 404, body: '{}' })
+            : route.fulfill(answer)
+        })
+      }
+      await use(undefined)
     },
     { auto: true },
   ],

@@ -1,20 +1,53 @@
-import { expect, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 import { openApp } from './glass.ts'
 
 /**
- * The Apple-style apps (owner's decisions, 2026-12-08), each state at the panel's 1080x1920, against
- * baselines rendered from them: the screens show sample data until their data is wired. Each state
- * the phone remote reaches is reached through the remote's input, as on the glass.
+ * The Apple-style apps (owner's decisions, 2026-12-08), each state at the panel's 1080x1920.
+ * Clock and Weather show live data, here from recorded answers at a frozen time (glass.ts); the
+ * others show their sample data until theirs is wired. Each state the phone remote reaches is
+ * reached through the remote's input, as on the glass, and each screen waits for its data.
  */
-const screens = [
-  { name: 'clock-time', app: 'clock', window: 'Clock' },
+interface Screen {
+  name: string
+  app: string
+  window: string
+  /** What shows once the app's data is in. */
+  ready?: (page: Page) => Locator
+  steps?: Parameters<typeof openApp>[3]
+}
+
+const screens: Screen[] = [
+  {
+    name: 'clock-time',
+    app: 'clock',
+    window: 'Clock',
+    ready: (page) => page.getByText('Cupertino'),
+  },
   {
     name: 'clock-timer',
     app: 'clock',
     window: 'Clock',
     steps: [{ input: 'down', after: (page) => page.getByText('Presets') }],
   },
-  { name: 'weather', app: 'weather', window: 'Weather' },
+  {
+    name: 'clock-timer-running',
+    app: 'clock',
+    window: 'Clock',
+    steps: [
+      { input: 'down', after: (page) => page.getByText('Presets') },
+      { input: 'right', after: (page) => page.getByText('hours') },
+      { input: 'right', after: (page) => page.getByText('min', { exact: true }) },
+      { input: 'right', after: (page) => page.getByText('sec', { exact: true }) },
+      { input: 'right', after: (page) => page.getByRole('button', { name: 'Start' }) },
+      { input: 'select', after: (page) => page.getByRole('button', { name: 'Pause' }) },
+    ],
+  },
+  {
+    name: 'weather',
+    app: 'weather',
+    window: 'Weather',
+    ready: (page) => page.getByText('MY LOCATION'),
+  },
   { name: 'calendar-month', app: 'calendar', window: 'Calendar' },
   {
     name: 'calendar-day',
@@ -35,16 +68,12 @@ const screens = [
     ],
   },
   { name: 'camera', app: 'camera', window: 'Camera' },
-] satisfies ReadonlyArray<{
-  name: string
-  app: string
-  window: string
-  steps?: Parameters<typeof openApp>[3]
-}>
+]
 
 for (const screen of screens) {
   test(`${screen.name} matches its baseline`, async ({ page }) => {
     await openApp(page, screen.app, screen.window, screen.steps)
+    if (screen.ready) await expect(screen.ready(page)).toBeVisible()
     await expect(page).toHaveScreenshot(`${screen.name}.png`)
   })
 }

@@ -36,6 +36,23 @@ const icons = {
     </g>
   ),
   cloud: <path d={cloudPath} fill="#fff" transform="translate(0 -1)" />,
+  moon: <path d="M15.6 3.6a8.6 8.6 0 1 0 4.8 13.3A7 7 0 0 1 15.6 3.6Z" fill="#fff" />,
+  cloudMoon: (
+    <g>
+      <path d="M15.4 2.8a5 5 0 1 0 5.6 6.9 4.1 4.1 0 0 1-5.6-6.9Z" fill="#fff" opacity=".85" />
+      <path d={cloudPath} fill="#fff" transform="translate(-1.5 1)" />
+    </g>
+  ),
+  snow: (
+    <g>
+      <path d={cloudPath} fill="#fff" transform="translate(0 -4)" />
+      <g fill="#fff">
+        <circle cx="8.2" cy="18.4" r="1.15" />
+        <circle cx="12" cy="20.2" r="1.15" />
+        <circle cx="15.8" cy="18.4" r="1.15" />
+      </g>
+    </g>
+  ),
   rain: (
     <g>
       <path d={cloudPath} fill="#fff" transform="translate(0 -4)" />

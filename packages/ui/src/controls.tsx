@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { color, glass, pt, type } from './apple.ts'
+import { color, focusRing, glass, pt, type } from './apple.ts'
 import { Icon, type IconName } from './icons.tsx'
 
 /**
@@ -133,6 +133,7 @@ export function RoundButton({
   size = pt(44),
   tint,
   iconColor = color.label,
+  focused = false,
   style,
 }: {
   icon: IconName
@@ -140,6 +141,7 @@ export function RoundButton({
   size?: number
   tint?: string
   iconColor?: string
+  focused?: boolean
   style?: CSSProperties
 }) {
   return (
@@ -156,6 +158,7 @@ export function RoundButton({
         display: 'grid',
         placeItems: 'center',
         color: iconColor,
+        ...focusRing(focused),
         ...style,
       }}
     >
