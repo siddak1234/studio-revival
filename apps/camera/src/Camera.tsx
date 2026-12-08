@@ -1,4 +1,4 @@
-import { AppWindow, color, glass, pt, RoundButton, type } from '@studio/ui'
+import { AppWindow, color, glass, pt, RoundButton, Toast, type } from '@studio/ui'
 import { type Ref, useEffect, useRef } from 'react'
 
 export const cameraModes = ['VIDEO', 'PHOTO'] as const
@@ -94,25 +94,7 @@ export function Camera({ mode, stream, problem, videoRef, lastPhoto, flash, toas
               pointerEvents: 'none',
             }}
           />
-          {toast === null ? null : (
-            <div
-              role="status"
-              style={{
-                ...type.subhead,
-                fontWeight: 600,
-                position: 'absolute',
-                left: '50%',
-                bottom: pt(16),
-                transform: 'translateX(-50%)',
-                whiteSpace: 'nowrap',
-                padding: `${pt(8)}px ${pt(16)}px`,
-                borderRadius: pt(18),
-                background: 'rgba(44,44,46,.92)',
-              }}
-            >
-              {toast}
-            </div>
-          )}
+          {toast === null ? null : <Toast text={toast} bottom={pt(16)} />}
         </div>
         <div style={{ display: 'flex', gap: pt(28), marginTop: pt(20) }}>
           {cameraModes.map((name) => (

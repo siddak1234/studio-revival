@@ -9,6 +9,7 @@ import {
   pt,
   RoundButton,
   Segmented,
+  Toast,
   type,
 } from '@studio/ui'
 import { COLUMNS } from './library.ts'
@@ -200,22 +201,7 @@ function Viewer({ url, day, time, shareFocused, toast }: Extract<PhotosView, { k
           <div style={{ ...type.footnote, color: color.secondaryLabel }}>{time}</div>
         </div>
       </div>
-      {toast === null ? null : (
-        <div
-          role="status"
-          style={{
-            ...type.subhead,
-            fontWeight: 600,
-            position: 'absolute',
-            bottom: pt(96),
-            padding: `${pt(8)}px ${pt(16)}px`,
-            borderRadius: pt(18),
-            background: 'rgba(44,44,46,.92)',
-          }}
-        >
-          {toast}
-        </div>
-      )}
+      {toast === null ? null : <Toast text={toast} bottom={pt(96)} />}
       <div
         style={{
           position: 'absolute',
