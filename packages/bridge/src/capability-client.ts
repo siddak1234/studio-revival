@@ -6,8 +6,11 @@ import type {
   CapabilityRequest,
   CapabilitySuccess,
   Input,
+  Photo,
+  PhotoPart,
   SettingKey,
 } from './generated/glass.ts'
+import { checkPhoto, fromBase64, type NewPhoto, uploadPieces } from './photos.ts'
 import type { Transport } from './transport.ts'
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
@@ -97,6 +100,7 @@ export class CapabilityClient {
   readonly #closeListeners = new Set<() => void>()
   #closed = false
   #nextId = 1
+  #nextUpload = 1
 
   private constructor(transport: Transport, app: string) {
     this.#transport = transport
@@ -207,6 +211,45 @@ export class CapabilityClient {
   readonly calendar = {
     feed: async (): Promise<string> =>
       (await this.call({ capability: 'calendar', op: 'feed' })).text,
+  }
+
+  /** The photos kept on the mirror (glass.schema.json, PhotoList and the photos operations). */
+  readonly photos = {
+    /** Every photo, newest first. */
+    list: async (): Promise<Photo[]> =>
+      (await this.call({ capability: 'photos', op: 'list' })).photos,
+    /** One of a photo's two JPEGs. */
+    get: async (id: string, part: PhotoPart): Promise<Uint8Array> =>
+      fromBase64((await this.call({ capability: 'photos', op: 'get', args: { id, part } })).data),
+    /**
+     * Keeps a photo on the mirror, sent in pieces one request at a time, and resolves with it.
+     * Rejects with a RangeError, before sending anything, for a photo over the contract's sizes,
+     * and with the host's CapabilityError at the first request it refuses, which drops the upload.
+     */
+    add: async (photo: NewPhoto): Promise<Photo> => {
+      checkPhoto(photo)
+      const upload = `u${this.#nextUpload++}`
+      const { full, thumbnail, width, height, taken } = photo
+      await this.call({
+        capability: 'photos',
+        op: 'begin',
+        args: {
+          upload,
+          bytes: full.length,
+          thumbnailBytes: thumbnail.length,
+          width,
+          height,
+          taken,
+        },
+      })
+      for (const piece of uploadPieces(photo)) {
+        await this.call({ capability: 'photos', op: 'put', args: { upload, ...piece } })
+      }
+      return this.call({ capability: 'photos', op: 'finish', args: { upload } })
+    },
+    /** Sends a photo to every paired phone remote; resolves with how many it went to. */
+    send: async (id: string): Promise<number> =>
+      (await this.call({ capability: 'photos', op: 'send', args: { id } })).phones,
   }
 
   readonly speaker = {

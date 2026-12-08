@@ -1,5 +1,6 @@
 import type { AppProps } from '@studio/bridge'
-import { clockFace, dayLabel, locate, type Place, zoneDifference } from '@studio/data'
+import { clockFace, dayLabel, zoneDifference } from '@studio/data'
+import { usePlace } from '@studio/data/react'
 import { useEffect, useReducer, useState } from 'react'
 import { type City, Clock } from './Clock.tsx'
 import { startChime } from './chime.ts'
@@ -18,7 +19,8 @@ const WORLD = [
 export default function ClockApp({ onInput }: AppProps) {
   const [state, dispatch] = useReducer(clockStep, initialClock)
   const [now, setNow] = useState(() => Date.now())
-  const [place, setPlace] = useState<Place | null>(null)
+  // Without a place the clock keeps the engine's own time zone and names no city.
+  const place = usePlace()
 
   useEffect(
     () => onInput((input) => dispatch({ type: 'input', action: input.action, now: Date.now() })),
@@ -34,19 +36,6 @@ export default function ClockApp({ onInput }: AppProps) {
     }, every)
     return () => clearInterval(ticking)
   }, [state.timer.phase])
-  useEffect(() => {
-    let open = true
-    locate().then(
-      (found) => {
-        if (open) setPlace(found)
-      },
-      // Without a place the clock keeps the engine's own time zone and names no city.
-      () => undefined,
-    )
-    return () => {
-      open = false
-    }
-  }, [])
   useEffect(() => (state.timer.phase === 'done' ? startChime() : undefined), [state.timer.phase])
 
   const home = place?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone

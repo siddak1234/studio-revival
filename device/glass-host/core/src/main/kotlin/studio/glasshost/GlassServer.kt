@@ -306,11 +306,11 @@ class GlassServer internal constructor(
         const val UI_MESSAGE_LIMIT = 1_048_576
 
         /**
-         * The largest message `/remote` reads: the contract's 4,096 bytes (`MESSAGE_LIMITS.remote`),
-         * above its largest message counted the same way, a setting with a 300-character calendar
-         * link, 3,805 bytes.
+         * The largest message `/remote` reads: the contract's 131,072 bytes (`MESSAGE_LIMITS.remote`),
+         * above its largest message counted the same way, a piece of a photo the phone sends
+         * (ControlPhotoPut, with 16,384 characters of base64), 98,993 bytes.
          */
-        const val REMOTE_MESSAGE_LIMIT = 4_096
+        const val REMOTE_MESSAGE_LIMIT = 131_072
 
         private val LOOPBACK: InetAddress = InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1))
         private const val STOP_TIMEOUT_MILLIS = 2_000

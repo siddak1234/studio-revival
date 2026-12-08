@@ -21,6 +21,14 @@ export default defineConfig({
     browserName: 'firefox',
     channel: 'firefox-beta',
     viewport: { width: 1200, height: 1000 },
+    // Firefox's own fake camera, opened without a prompt: the Camera app takes its photos from it,
+    // as from the mirror's camera on the glass.
+    launchOptions: {
+      firefoxUserPrefs: {
+        'media.navigator.streams.fake': true,
+        'media.navigator.permission.disabled': true,
+      },
+    },
   },
   webServer: {
     command: 'pnpm dev',

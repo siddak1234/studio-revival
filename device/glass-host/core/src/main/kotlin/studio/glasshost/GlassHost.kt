@@ -1,5 +1,6 @@
 package studio.glasshost
 
+import kotlin.io.encoding.Base64
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -29,6 +30,13 @@ import studio.glasshost.contract.ControlEvent
 import studio.glasshost.contract.ControlHello
 import studio.glasshost.contract.ControlInputMessage
 import studio.glasshost.contract.ControlMessage
+import studio.glasshost.contract.ControlPhoto
+import studio.glasshost.contract.ControlPhotoBegin
+import studio.glasshost.contract.ControlPhotoFinish
+import studio.glasshost.contract.ControlPhotoPut
+import studio.glasshost.contract.ControlPhotoRefused
+import studio.glasshost.contract.ControlPhotoRefusedReason
+import studio.glasshost.contract.ControlPhotoSaved
 import studio.glasshost.contract.ControlSetting
 import studio.glasshost.contract.DisplayInfoRequest
 import studio.glasshost.contract.DisplayInfoResponse
@@ -41,6 +49,25 @@ import studio.glasshost.contract.MicRequestRequest
 import studio.glasshost.contract.MicRequestResponse
 import studio.glasshost.contract.MicStatusRequest
 import studio.glasshost.contract.MicStatusResponse
+import studio.glasshost.contract.Photo
+import studio.glasshost.contract.PhotoData
+import studio.glasshost.contract.PhotoList
+import studio.glasshost.contract.PhotoPart
+import studio.glasshost.contract.PhotoSent
+import studio.glasshost.contract.PhotoSource
+import studio.glasshost.contract.PhotosBeginRequest
+import studio.glasshost.contract.PhotosBeginResponse
+import studio.glasshost.contract.PhotosEvent
+import studio.glasshost.contract.PhotosFinishRequest
+import studio.glasshost.contract.PhotosFinishResponse
+import studio.glasshost.contract.PhotosGetRequest
+import studio.glasshost.contract.PhotosGetResponse
+import studio.glasshost.contract.PhotosListRequest
+import studio.glasshost.contract.PhotosListResponse
+import studio.glasshost.contract.PhotosPutRequest
+import studio.glasshost.contract.PhotosPutResponse
+import studio.glasshost.contract.PhotosSendRequest
+import studio.glasshost.contract.PhotosSendResponse
 import studio.glasshost.contract.RequestId
 import studio.glasshost.contract.Setting
 import studio.glasshost.contract.SettingKey
@@ -101,6 +128,9 @@ class GlassHost(
     /** Each UI socket that said hello, with the capabilities its app's manifest lists, in hello order. */
     private val uis = LinkedHashMap<UiSession, Set<String>>()
 
+    /** The remote sockets that have been welcomed: where photos.send sends a photo. */
+    private val remotes = LinkedHashSet<RemoteSession>()
+
     /** A web UI connected at /ui. */
     fun connectUi(connection: Connection<CapabilityMessage>): Session = UiSession(connection)
 
@@ -113,6 +143,27 @@ class GlassHost(
         }
     }
 
+    /**
+     * Keeps a whole upload's photo, from either path, and tells the UIs that list photos. Refuses
+     * with storage once the mirror holds 10,000, or when the port cannot keep it.
+     */
+    private fun keep(open: OpenUpload, source: PhotoSource): Photo {
+        finishUpload(open)
+        if (ports.photos.count() >= PHOTO_COUNT_LIMIT) {
+            throw UploadRefusal(ControlPhotoRefusedReason.STORAGE, "the mirror keeps at most 10,000 photos")
+        }
+        val photo = try {
+            ports.photos.keep(open.start, source, open.full, open.thumbnail)
+        } catch (e: Exception) {
+            throw UploadRefusal(
+                ControlPhotoRefusedReason.STORAGE,
+                "the photo could not be kept: ${e.message ?: e.javaClass.simpleName}",
+            )
+        }
+        broadcast(PhotosEvent(photo))
+        return photo
+    }
+
     private inner class UiSession(val connection: Connection<CapabilityMessage>) : Session {
         private var app: String? = null
         private var allowed: Set<String> = emptySet()
@@ -120,6 +171,9 @@ class GlassHost(
         /** Read on the feed port's thread too (feed), so it is volatile. */
         @Volatile
         private var closed = false
+
+        /** The upload open on this socket (photos.begin), if any. */
+        private var upload: OpenUpload? = null
 
         override fun receive(message: JsonElement) {
             // A hello read after the close would register a socket that is gone for events.
@@ -147,12 +201,14 @@ class GlassHost(
 
         override fun close() {
             closed = true
+            upload = null
             uis.remove(this)
         }
 
         /** Sends this socket no more events, acts on nothing it still delivers, and closes it. */
         private fun end() {
             closed = true
+            upload = null
             uis.remove(this)
             connection.close()
         }
@@ -185,6 +241,7 @@ class GlassHost(
                 )
             }
             if (request is CalendarFeedRequest) return feed(request)
+            if (request.capability == "photos") return photos(request)
             // A port that fails, or answers with a value the contract does not allow, throws here;
             // the transport answers the request with internal (GlassServer), as the mock's does.
             connection.send(handle(request))
@@ -209,6 +266,55 @@ class GlassHost(
                     )
                 }
                 connection.send(answer)
+            }
+        }
+
+        /** Answers the photos operations, whose uploads belong to this socket. */
+        private fun photos(request: CapabilityRequest) {
+            try {
+                when (request) {
+                    is PhotosListRequest -> connection.send(PhotosListResponse(request.id, PhotoList(ports.photos.list())))
+                    is PhotosGetRequest -> {
+                        val (id, part) = request.args
+                        val (_, bytes) = ports.photos.read(id, part)
+                            ?: return fail(request.id, CapabilityFailureErrorCode.UNAVAILABLE, noPhoto(id))
+                        connection.send(PhotosGetResponse(request.id, PhotoData(id, part, Base64.encode(bytes))))
+                    }
+                    is PhotosBeginRequest -> {
+                        upload = beginUpload(upload, request.args)
+                        connection.send(PhotosBeginResponse(request.id, Empty))
+                    }
+                    is PhotosPutRequest -> {
+                        val open = upload?.takeIf { it.start.upload == request.args.upload }
+                            ?: throw notOpen(request.args.upload)
+                        // A piece the upload cannot take drops the upload.
+                        upload = null
+                        putPiece(open, request.args)
+                        upload = open
+                        connection.send(PhotosPutResponse(request.id, Empty))
+                    }
+                    is PhotosFinishRequest -> {
+                        val open = upload?.takeIf { it.start.upload == request.args.upload }
+                            ?: throw notOpen(request.args.upload)
+                        upload = null
+                        connection.send(PhotosFinishResponse(request.id, keep(open, PhotoSource.MIRROR)))
+                    }
+                    is PhotosSendRequest -> {
+                        val (photo, bytes) = ports.photos.read(request.args.id, PhotoPart.FULL)
+                            ?: return fail(request.id, CapabilityFailureErrorCode.UNAVAILABLE, noPhoto(request.args.id))
+                        val data = Base64.encode(bytes)
+                        for (remote in remotes.toList()) remote.connection.send(ControlPhoto(photo, data))
+                        connection.send(PhotosSendResponse(request.id, PhotoSent(remotes.size)))
+                    }
+                    else -> error("${request.capability}.${request.op} is no photos operation")
+                }
+            } catch (refusal: UploadRefusal) {
+                val code = if (refusal.reason == ControlPhotoRefusedReason.STORAGE) {
+                    CapabilityFailureErrorCode.UNAVAILABLE
+                } else {
+                    CapabilityFailureErrorCode.INVALID
+                }
+                fail(request.id, code, refusal.message ?: "")
             }
         }
 
@@ -253,17 +359,25 @@ class GlassHost(
         is SettingsGetRequest ->
             SettingsGetResponse(request.id, Setting(request.args.key, ports.storage.get(SETTINGS, request.args.key.json)))
         is CalendarFeedRequest -> error("calendar.feed is answered apart, when its feed arrives")
+        is PhotosListRequest, is PhotosGetRequest, is PhotosBeginRequest, is PhotosPutRequest,
+        is PhotosFinishRequest, is PhotosSendRequest,
+        -> error("photos are answered by the socket, whose uploads they are")
     }
 
-    private inner class RemoteSession(private val connection: Connection<ControlMessage>) : Session {
+    private inner class RemoteSession(val connection: Connection<ControlMessage>) : Session {
         private var paired = false
         private var closed = false
+
+        /** The upload open on this socket, and the last one refused, whose other messages are ignored. */
+        private var upload: OpenUpload? = null
+        private var refused: String? = null
 
         override fun receive(message: JsonElement) {
             if (closed) return
             val m = message as? JsonObject
             val isHello = m?.get("kind").isText("hello")
-            // After welcome the host sends the remote nothing: a second hello, whatever it holds, closes the socket.
+            // After welcome the host sends the remote only the answers to its uploads and the photos the mirror
+            // sends it: a second hello, whatever it holds, closes the socket.
             if (paired && isHello) return end()
             val decoded = try {
                 ControlMessage.fromJson(message)
@@ -276,6 +390,7 @@ class GlassHost(
                 is ControlHello -> {
                     if (!pairing.accepts(decoded.pairingToken)) return refuse(ControlDeniedReason.BAD_TOKEN)
                     paired = true
+                    remotes.add(this)
                     connection.send(Welcome)
                 }
                 // Input before a welcome is refused, and the socket kept open.
@@ -291,12 +406,49 @@ class GlassHost(
                     } else {
                         connection.send(ControlDenied(ControlDeniedReason.NOT_PAIRED))
                     }
+                is ControlPhotoBegin, is ControlPhotoPut, is ControlPhotoFinish ->
+                    if (paired) {
+                        photo(decoded)
+                    } else {
+                        connection.send(ControlDenied(ControlDeniedReason.NOT_PAIRED))
+                    }
                 else -> Unit
             }
         }
 
         override fun close() {
             closed = true
+            upload = null
+            remotes.remove(this)
+        }
+
+        /** Takes a step of a photo upload from the phone; answers its end, or its first fault. */
+        private fun photo(message: ControlMessage) {
+            val id = when (message) {
+                is ControlPhotoBegin -> message.start.upload
+                is ControlPhotoPut -> message.put.upload
+                is ControlPhotoFinish -> message.upload
+                else -> return
+            }
+            try {
+                if (message is ControlPhotoBegin) {
+                    upload = beginUpload(upload, message.start)
+                    return
+                }
+                val open = upload?.takeIf { it.start.upload == id }
+                    ?: if (id != refused) throw notOpen(id) else return
+                // A piece the upload cannot take, or an end it fails, drops the upload.
+                upload = null
+                if (message is ControlPhotoPut) {
+                    putPiece(open, message.put)
+                    upload = open
+                    return
+                }
+                connection.send(ControlPhotoSaved(id, keep(open, PhotoSource.PHONE)))
+            } catch (refusal: UploadRefusal) {
+                refused = id
+                connection.send(ControlPhotoRefused(id, refusal.reason, withinLimit(refusal.message ?: "")))
+            }
         }
 
         /** Keeps a setting, or clears it on null, and tells the UIs whose manifest lists settings. */
@@ -319,6 +471,8 @@ class GlassHost(
         /** Acts on nothing this socket still delivers, and closes it, as the mock's session does. */
         private fun end() {
             closed = true
+            upload = null
+            remotes.remove(this)
             connection.close()
         }
     }
@@ -339,6 +493,9 @@ internal fun idToAnswer(message: JsonElement): String? {
         null
     }
 }
+
+/** What photos.get and photos.send say of an id the mirror has no photo for, as the mock does. */
+private fun noPhoto(id: String) = "no photo $id is on the mirror"
 
 /**
  * A failure's message, shortened to the contract's limit (ErrorMessage), in characters as JSON

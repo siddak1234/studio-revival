@@ -2,6 +2,8 @@ import {
   type ControlClient,
   connectWebSocket,
   type Input,
+  type NewPhoto,
+  type Photo,
   type SettingKey,
   type Transport,
 } from '@studio/bridge'
@@ -11,18 +13,33 @@ import { pair } from './pair.ts'
 /** Writes one of the mirror's settings, or clears it with null (ControlClient.setSetting). */
 export type SetSetting = (key: SettingKey, value: string | null) => void
 
-/**
- * Draws the remote: whether the mirror has welcomed it, where a control's input goes, and where a
- * setting goes.
- */
-export type Render = (
-  connected: boolean,
-  send: (input: Input) => void,
-  setSetting: SetSetting,
-) => void
+/** What the remote draws with: whether the mirror has welcomed it, and where its controls go. */
+export interface Mirror {
+  /** True once the mirror has welcomed this remote (the Control protocol's hello, answered). */
+  connected: boolean
+  /** Sends one input to the mirror. */
+  send: (input: Input) => void
+  setSetting: SetSetting
+  /** Sends a photo to the mirror, and resolves once the mirror keeps it (ControlClient.sendPhoto). */
+  sendPhoto: (photo: NewPhoto) => Promise<Photo>
+  /** Calls `listener` with each photo the mirror sends the phone; returns an unsubscribe function. */
+  onPhoto: (listener: (photo: Photo, jpeg: Uint8Array) => void) => () => void
+}
+
+/** Draws the remote with `mirror`. */
+export type Render = (mirror: Mirror) => void
 
 /** Where input goes while the remote is not connected. */
 const nowhere = () => undefined
+
+/** The mirror while the remote is not connected: nothing goes to it, and nothing comes. */
+const away: Mirror = {
+  connected: false,
+  send: nowhere,
+  setSetting: nowhere,
+  sendPhoto: () => Promise.reject(new Error('the remote is not connected to the mirror')),
+  onPhoto: () => nowhere,
+}
 
 /**
  * Connects the remote and says what to draw; main.tsx draws it. It draws "Not connected" at once,
@@ -38,7 +55,7 @@ export async function start(
   render: Render,
   open: (url: string) => Promise<Transport> = connectWebSocket,
 ): Promise<void> {
-  render(false, nowhere, nowhere)
+  render(away)
   const link = readLink(search)
   if (!link) {
     console.error(
@@ -57,16 +74,18 @@ export async function start(
   client.onClose(() => {
     connected = false
     console.error('Not connected to the mirror:', 'the connection ended')
-    render(false, nowhere, nowhere)
+    render(away)
   })
   // A press drawn before the "Not connected" redraw lands goes nowhere too.
-  render(
-    true,
-    (input) => {
+  render({
+    connected: true,
+    send: (input) => {
       if (connected) client.send(input)
     },
-    (key, value) => {
+    setSetting: (key, value) => {
       if (connected) client.setSetting(key, value)
     },
-  )
+    sendPhoto: (photo) => (connected ? client.sendPhoto(photo) : away.sendPhoto(photo)),
+    onPhoto: (listener) => client.onPhoto(listener),
+  })
 }

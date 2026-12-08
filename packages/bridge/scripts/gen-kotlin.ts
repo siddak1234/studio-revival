@@ -46,6 +46,8 @@ type Field =
   | ({ name: string; doc: string[] } & ScalarRule)
   | { name: string; kind: 'enum'; type: string }
   | { name: string; kind: 'ref'; type: string }
+  /** An array of one object type, with at most maxItems of them. */
+  | { name: string; kind: 'list'; type: string; maxItems: number; doc: string[] }
 
 interface ObjectType {
   kind: 'object'
@@ -94,6 +96,8 @@ const KEYWORDS = new Set([
   'exclusiveMinimum',
   '$ref',
   'oneOf',
+  'items',
+  'maxItems',
 ])
 const SCALAR_TYPES: Record<Scalar, string> = {
   string: 'String',
@@ -108,8 +112,10 @@ const KOTLIN_KEYWORDS = new Set(
 )
 // Only these regular expressions are copied into Kotlin: anchored, no alternation, literal
 // characters and ASCII classes with quantifiers. They mean the same in ECMA-262 (which JSON Schema
-// and ajv use) and in java.util.regex, so Kotlin's full match gives JSON Schema's answer.
-const ATOM = String.raw`(?:\[[A-Za-z0-9._-]+\]|[A-Za-z0-9_-])`
+// and ajv use) and in java.util.regex, so Kotlin's full match gives JSON Schema's answer. Inside a
+// class, `+`, `/`, `=` and `:` are literal in both, as base64's alphabet and a timestamp need; so is
+// a bare `=`.
+const ATOM = String.raw`(?:\[[A-Za-z0-9._+/=:-]+\]|[A-Za-z0-9_=-])`
 const QUANTIFIER = String.raw`(?:[*+?]|\{[0-9]+(?:,[0-9]*)?\})`
 const PORTABLE_PATTERN = new RegExp(String.raw`^\^(?:${ATOM}${QUANTIFIER}?)+\$$`)
 
@@ -215,6 +221,8 @@ function kotlinType(field: Field): string {
     case 'enum':
     case 'ref':
       return field.type
+    case 'list':
+      return `List<${field.type}>`
   }
 }
 
@@ -475,6 +483,18 @@ class Model {
       this.order.push(type)
       return { name, kind: 'enum', type }
     }
+    if (node.type === 'array') {
+      only(node, where, ['type', 'items', 'maxItems', 'description'])
+      const items = asNode(node.items, `${where}/items`)
+      only(items, `${where}/items`, ['$ref'])
+      const decl = this.types.get(this.#ref(items.$ref, `${where}/items`))
+      if (decl?.kind !== 'object') fail(where, 'items must be a $ref to an object definition')
+      const { maxItems } = node
+      if (typeof maxItems !== 'number' || !Number.isSafeInteger(maxItems) || maxItems < 0) {
+        fail(where, 'an array needs maxItems, so that no message can grow without bound')
+      }
+      return { name, kind: 'list', type: decl.name, maxItems, doc: docOf(node) }
+    }
     if (node.type === 'object') {
       const type = typeof node.title === 'string' ? node.title : parent + pascal(name)
       const decl: ObjectType = {
@@ -610,6 +630,8 @@ function readExpression(field: Field, model: Model, value: string, at: string): 
     case 'enum':
     case 'ref':
       return `${model.get(field.type).name}.fromJson(${value}, ${at})`
+    case 'list':
+      return `${value}.listAt(${at}, ${field.maxItems}) { item, itemAt -> ${model.get(field.type).name}.fromJson(item, itemAt) }`
     case 'scalar': {
       const read = `${value}.${field.scalar}${field.nullable ? 'OrNull' : ''}(${at})`
       const check = CHECK_FUNCTION[field.scalar]
@@ -634,6 +656,8 @@ function encodeStatement(field: Field): string {
       return `put(${key}, ${name}.json)`
     case 'ref':
       return `put(${key}, ${name}.toJson())`
+    case 'list':
+      return `put(${key}, JsonArray(${name}.map { it.toJson() }))`
   }
 }
 
@@ -656,8 +680,9 @@ function emitObject(model: Model, decl: ObjectType): string[] {
   } else {
     head.push(`data class ${decl.name}(`)
     for (const field of values) {
-      // A scalar's description, such as a unit, is the property's; an enum's or object's is its type's.
-      if (field.kind === 'scalar') head.push(...kdoc(field.doc, '    '))
+      // A scalar's or list's description, such as a unit or an order, is the property's; an enum's
+      // or object's is its type's.
+      if (field.kind === 'scalar' || field.kind === 'list') head.push(...kdoc(field.doc, '    '))
       head.push(
         `    ${override(field.name)}val ${identifier(field.name, decl.name)}: ${kotlinType(field)},`,
       )
@@ -669,7 +694,7 @@ function emitObject(model: Model, decl: ObjectType): string[] {
       `    ${override(field.name)}val ${identifier(field.name, decl.name)}: ${kotlinType(field)} get() = ${literal(field.value)}`,
   )
   const checked = values.flatMap((field) =>
-    field.kind === 'scalar' && needsCheck(field) ? [field] : [],
+    (field.kind === 'scalar' && needsCheck(field)) || field.kind === 'list' ? [field] : [],
   )
   const init =
     checked.length === 0
@@ -678,6 +703,11 @@ function emitObject(model: Model, decl: ObjectType): string[] {
           '    init {',
           ...checked.map((field) => {
             const name = identifier(field.name, decl.name)
+            if (field.kind === 'list') {
+              return `        checkItems(${name}, ${str(`/${field.name}`)}, maxItems = ${field.maxItems})`
+            }
+            if (field.kind !== 'scalar')
+              return fail(decl.name, 'only scalars and lists are checked')
             const call = `${CHECK_FUNCTION[field.scalar]}(${name}, ${str(`/${field.name}`)}${checkArguments(field)})`
             return field.nullable ? `        if (${name} != null) ${call}` : `        ${call}`
           }),
@@ -800,6 +830,7 @@ const HEADER = `// Generated from packages/bridge/contracts/glass.schema.json by
 // Do not edit by hand: packages/bridge's tests fail when this file is out of date.
 package ${PACKAGE}
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -885,6 +916,17 @@ private fun JsonElement.boolean(at: String): Boolean {
 }
 
 private fun JsonElement.booleanOrNull(at: String): Boolean? = if (this is JsonNull) null else boolean(at)
+
+/** An array of at most [maxItems] items, each read by [read] with its own path. */
+private fun <T> JsonElement.listAt(at: String, maxItems: Int, read: (JsonElement, String) -> T): List<T> {
+    val array = this as? JsonArray ?: throw ContractViolation(at, "must be array")
+    checkItems(array, at, maxItems)
+    return array.mapIndexed { index, item -> read(item, "$at/$index") }
+}
+
+private fun checkItems(value: List<*>, at: String, maxItems: Int) {
+    if (value.size > maxItems) throw ContractViolation(at, "must NOT have more than $maxItems items")
+}
 
 /** Lengths count code points, as JSON Schema does. */
 private fun checkString(

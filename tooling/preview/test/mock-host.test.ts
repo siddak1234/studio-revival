@@ -8,6 +8,7 @@ import {
   ControlDeniedError,
   type Input,
   memoryPair,
+  type NewPhoto,
   type Transport,
 } from '@studio/bridge'
 import type { AppManifest } from '@studio/config/app-manifest'
@@ -28,6 +29,7 @@ const manifests: AppManifest[] = [
   { id: 'weather', label: 'Weather', capabilities: ['storage'] },
   { id: 'calendar', label: 'Calendar', capabilities: [] },
   { id: 'agenda', label: 'Agenda', capabilities: ['settings', 'calendar'] },
+  { id: 'album', label: 'Album', capabilities: ['photos'] },
 ]
 
 /** Wires one end of a memory pair to a host session, checking everything the host sends. */
@@ -42,6 +44,8 @@ function attach(host: MockHost, side: 'ui' | 'remote'): Transport {
     close: () => server.close(),
   })
   server.onMessage((message) => session.receive(message))
+  // As serveMockHost's transport does (plugin.ts), the session hears its socket close.
+  server.onClose(() => session.close())
   return client
 }
 
@@ -62,6 +66,18 @@ const newHost = (
     pairingToken: DEV_PAIRING_TOKEN,
     ...(feed === undefined ? {} : { fetchFeed: feed }),
   })
+
+const TAKEN = '2026-12-08T17:41:00Z'
+
+/** A photo to send: two JPEGs' worth of bytes, each starting as a JPEG does; the full in two pieces. */
+function newPhoto(taken = TAKEN): NewPhoto {
+  const jpeg = (size: number, fill: number) => {
+    const bytes = new Uint8Array(size).fill(fill)
+    bytes.set([0xff, 0xd8, 0xff])
+    return bytes
+  }
+  return { full: jpeg(20_000, 1), thumbnail: jpeg(100, 2), width: 1080, height: 1440, taken }
+}
 
 /**
  * A calendar feed in memory, as glass-host's FakeFeed: each fetch answers with `feeds`'s text for
@@ -206,11 +222,20 @@ describe('mock Capability API', () => {
     expect(closed).toBe(true)
   })
 
-  it('answers all 13 operations by the schema for an app that lists every capability', async () => {
+  it('answers all 19 operations by the schema for an app that lists every capability', async () => {
     const all: AppManifest = {
       id: 'kitchen-sink',
       label: 'Kitchen sink',
-      capabilities: ['camera', 'mic', 'display', 'storage', 'speaker', 'settings', 'calendar'],
+      capabilities: [
+        'camera',
+        'mic',
+        'display',
+        'storage',
+        'speaker',
+        'settings',
+        'calendar',
+        'photos',
+      ],
     }
     const host = newHost([all])
     const transport = attach(host, 'ui')
@@ -236,11 +261,17 @@ describe('mock Capability API', () => {
       code: 'unavailable',
       message: 'no calendar link is set: add it on the phone remote',
     })
+    await expect(client.photos.list()).resolves.toEqual([])
+    const photo = await client.photos.add(newPhoto())
+    expect(photo).toEqual({ id: '1', taken: TAKEN, source: 'mirror', width: 1080, height: 1440 })
+    await expect(client.photos.get('1', 'thumbnail')).resolves.toEqual(newPhoto().thumbnail)
+    await expect(client.photos.send('1')).resolves.toBe(0)
     await tick()
     expect(events.filter((m) => (m as { kind: string }).kind === 'event')).toEqual([
       { kind: 'event', topic: 'camera', data: granted },
       { kind: 'event', topic: 'mic', data: granted },
       { kind: 'event', topic: 'speaker', data: { level: 0.2 } },
+      { kind: 'event', topic: 'photos', data: photo },
     ])
   })
 
@@ -495,6 +526,172 @@ describe('mock settings and calendar feed', () => {
     answer('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n')
     await tick()
     expect(sent).toEqual([{ kind: 'welcome', version: 1 }])
+  })
+})
+
+describe('mock photos', () => {
+  /** An upload of 8 and 4 bytes, small enough to fault by hand. */
+  const small = { upload: 'u1', bytes: 8, thumbnailBytes: 4, width: 2, height: 2, taken: TAKEN }
+
+  it('keeps a photo an app uploads in pieces, and tells the apps that list photos', async () => {
+    const host = newHost()
+    const album = attach(host, 'ui')
+    await CapabilityClient.connect(album, 'album')
+    const clock = attach(host, 'ui')
+    await CapabilityClient.connect(clock, 'clock')
+    const toAlbum = inbox(album)
+    const toClock = inbox(clock)
+    const camera = await CapabilityClient.connect(attach(host, 'ui'), 'album')
+    const photo = await camera.photos.add(newPhoto())
+    expect(photo).toEqual({ id: '1', taken: TAKEN, source: 'mirror', width: 1080, height: 1440 })
+    await tick()
+    expect(toAlbum).toEqual([{ kind: 'event', topic: 'photos', data: photo }])
+    expect(toClock).toEqual([])
+    await expect(camera.photos.list()).resolves.toEqual([photo])
+    await expect(camera.photos.get('1', 'full')).resolves.toEqual(newPhoto().full)
+    await expect(camera.photos.get('2', 'full')).rejects.toMatchObject({
+      code: 'unavailable',
+      message: 'no photo 2 is on the mirror',
+    })
+  })
+
+  it('keeps the photos the phone sends, answers that each is kept, and lists the newest first', async () => {
+    const host = newHost()
+    const phone = await ControlClient.connect(attach(host, 'remote'), DEV_PAIRING_TOKEN)
+    const older = await phone.sendPhoto(newPhoto('2026-12-01T09:00:00Z'))
+    const newer = await phone.sendPhoto(newPhoto())
+    const same = await phone.sendPhoto(newPhoto())
+    expect(older).toEqual({
+      id: '1',
+      taken: '2026-12-01T09:00:00Z',
+      source: 'phone',
+      width: 1080,
+      height: 1440,
+    })
+    const album = await CapabilityClient.connect(attach(host, 'ui'), 'album')
+    // Taken at the same second, the one kept last comes first.
+    await expect(album.photos.list()).resolves.toEqual([same, newer, older])
+  })
+
+  it("refuses an app's upload at its first fault, with what is wrong, and drops it", async () => {
+    const album = attach(newHost(), 'ui')
+    await CapabilityClient.connect(album, 'album')
+    const answers = inbox(album)
+    let id = 0
+    const send = (op: string, args: object) =>
+      album.send({
+        kind: 'request',
+        id: String(++id),
+        app: 'album',
+        capability: 'photos',
+        op,
+        args,
+      })
+    const full = (offset: number, data: string) => ({ upload: 'u1', part: 'full', offset, data })
+    const thumbnail = (data: string) => ({ upload: 'u1', part: 'thumbnail', offset: 0, data })
+    send('begin', small)
+    send('begin', { ...small, upload: 'u2' })
+    send('put', full(4, 'AAAA'))
+    send('put', full(0, 'AAAA'))
+    send('begin', small)
+    send('put', thumbnail('AAAAAAAA'))
+    send('begin', small)
+    send('put', thumbnail('AAAAA'))
+    send('begin', small)
+    send('finish', { upload: 'u1' })
+    send('begin', small)
+    send('put', full(0, 'AAAAAAAAAAA='))
+    send('put', thumbnail('/9j/2w=='))
+    send('finish', { upload: 'u1' })
+    await tick()
+    const said = answers.map((m) => {
+      const { ok, error } = m as { ok: boolean; error?: { code: string; message: string } }
+      return ok ? 'ok' : `${error?.code}: ${error?.message}`
+    })
+    expect(said).toEqual([
+      'ok',
+      'invalid: another upload is open on this socket: finish it first',
+      'invalid: the full piece at 4 does not start where the last ended, at 0',
+      'invalid: no upload u1 is open on this socket',
+      'ok',
+      'invalid: the thumbnail piece at 0 runs past the 4 bytes the upload opened with',
+      'ok',
+      'invalid: a piece is not whole, canonical base64',
+      'ok',
+      'invalid: the upload is not whole: the full has 0 of 8 bytes',
+      'ok',
+      'ok',
+      'ok',
+      'invalid: the full is not a JPEG',
+    ])
+  })
+
+  it("refuses a phone's upload once, at its first fault, and ignores the rest of it", async () => {
+    const remote = attach(newHost(), 'remote')
+    const replies = inbox(remote)
+    remote.send({ kind: 'hello', protocol: 'control', version: 1, pairingToken: DEV_PAIRING_TOKEN })
+    remote.send({ kind: 'photoBegin', start: small })
+    remote.send({ kind: 'photoBegin', start: { ...small, upload: 'u2' } })
+    remote.send({ kind: 'photoPut', put: { upload: 'u2', part: 'full', offset: 0, data: 'AAAA' } })
+    remote.send({ kind: 'photoPut', put: { upload: 'u1', part: 'full', offset: 4, data: 'AAAA' } })
+    remote.send({ kind: 'photoPut', put: { upload: 'u1', part: 'full', offset: 0, data: 'AAAA' } })
+    remote.send({ kind: 'photoFinish', upload: 'u1' })
+    remote.send({ kind: 'photoFinish', upload: 'u3' })
+    await tick()
+    expect(replies).toEqual([
+      { kind: 'welcome', version: 1 },
+      {
+        kind: 'photoRefused',
+        upload: 'u2',
+        reason: 'busy',
+        message: 'another upload is open on this socket: finish it first',
+      },
+      {
+        kind: 'photoRefused',
+        upload: 'u1',
+        reason: 'invalid',
+        message: 'the full piece at 4 does not start where the last ended, at 0',
+      },
+      {
+        kind: 'photoRefused',
+        upload: 'u3',
+        reason: 'invalid',
+        message: 'no upload u3 is open on this socket',
+      },
+    ])
+  })
+
+  it('refuses photo messages before pairing, and keeps the socket open', async () => {
+    const remote = attach(newHost(), 'remote')
+    const replies = inbox(remote)
+    remote.send({ kind: 'photoBegin', start: small })
+    remote.send({ kind: 'photoPut', put: { upload: 'u1', part: 'full', offset: 0, data: 'AAAA' } })
+    remote.send({ kind: 'photoFinish', upload: 'u1' })
+    await tick()
+    expect(replies).toEqual(Array(3).fill({ kind: 'denied', reason: 'not-paired' }))
+  })
+
+  it('sends a photo, whole, to every paired phone, and says how many it went to', async () => {
+    const host = newHost()
+    const a = await ControlClient.connect(attach(host, 'remote'), DEV_PAIRING_TOKEN)
+    const b = await ControlClient.connect(attach(host, 'remote'), DEV_PAIRING_TOKEN)
+    const gone = await ControlClient.connect(attach(host, 'remote'), DEV_PAIRING_TOKEN)
+    gone.close()
+    const got: unknown[] = []
+    a.onPhoto((photo, jpeg) => got.push(['a', photo.id, jpeg]))
+    b.onPhoto((photo, jpeg) => got.push(['b', photo.id, jpeg]))
+    const kept = await a.sendPhoto(newPhoto())
+    const album = await CapabilityClient.connect(attach(host, 'ui'), 'album')
+    await expect(album.photos.send(kept.id)).resolves.toBe(2)
+    await tick()
+    expect(got).toEqual([
+      ['a', '1', newPhoto().full],
+      ['b', '1', newPhoto().full],
+    ])
+    await expect(album.photos.send('9')).rejects.toMatchObject({
+      code: 'unavailable',
+      message: 'no photo 9 is on the mirror',
+    })
   })
 })
 

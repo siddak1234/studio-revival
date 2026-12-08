@@ -9,12 +9,24 @@ import type {
   CapabilitySuccess,
   ControlDeniedReason,
   ControlMessage,
+  ControlPhotoBegin,
+  ControlPhotoFinish,
+  ControlPhotoPut,
   PermissionStatus,
   SettingKey,
 } from '@studio/bridge'
-import { CALENDAR_FEED_LIMIT, calendarFeedUrl } from '@studio/bridge'
+import { CALENDAR_FEED_LIMIT, calendarFeedUrl, toBase64 } from '@studio/bridge'
 import type { AppManifest } from '@studio/config/app-manifest'
 import Ajv2020 from 'ajv/dist/2020.js'
+import {
+  beginUpload,
+  createPhotoStore,
+  finishUpload,
+  notOpen,
+  type OpenUpload,
+  putPiece,
+  UploadRefusal,
+} from './photos.ts'
 
 const require = createRequire(import.meta.url)
 const schema = JSON.parse(
@@ -111,6 +123,9 @@ const TOO_SLOW = "the calendar's server took too long"
 export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
 
+/** What photos.get and photos.send say of an id the mirror has no photo for. */
+const noPhoto = (id: string) => `no photo ${id} is on the mirror`
+
 type Failure = Extract<CapabilityResponse, { ok: false }>['error']['code']
 type CapabilityName = CapabilityRequest['capability']
 
@@ -168,6 +183,9 @@ export function createMockHost(options: MockHostOptions) {
   /** The settings the phone remote wrote (ControlSetting). */
   const settings = new Map<SettingKey, string>()
   const feed = options.fetchFeed ?? fetchFeed
+  const photos = createPhotoStore()
+  /** The remote sockets that have been welcomed: where photos.send sends a photo. */
+  const remotes = new Set<Connection>()
   let volume = 0.5
   let keepAwake = false
 
@@ -227,6 +245,9 @@ export function createMockHost(options: MockHostOptions) {
       case 'calendar':
         // Answered when the fetch settles, apart (see connectUi).
         throw new Error('calendar.feed is answered apart')
+      case 'photos':
+        // Answered by the socket's session, whose uploads they are (see connectUi).
+        throw new Error('photos are answered by the socket')
     }
   }
 
@@ -247,8 +268,58 @@ export function createMockHost(options: MockHostOptions) {
       let ended = false
       const end = () => {
         ended = true
+        upload = null
         uis.delete(connection)
         connection.close()
+      }
+      /** The upload open on this socket (photos.begin), if any. */
+      let upload: OpenUpload | null = null
+      /** Answers the photos operations, whose uploads belong to this socket. */
+      const answerPhotos = (request: Extract<CapabilityRequest, { capability: 'photos' }>) => {
+        try {
+          switch (request.op) {
+            case 'list':
+              return connection.send(answer(request, { photos: photos.list() }))
+            case 'get': {
+              const { id, part } = request.args
+              const found = photos.read(id, part)
+              if (found === undefined) return fail(request.id, 'unavailable', noPhoto(id))
+              return connection.send(answer(request, { id, part, data: toBase64(found.bytes) }))
+            }
+            case 'begin':
+              upload = beginUpload(upload, request.args)
+              return connection.send(answer(request, {}))
+            case 'put': {
+              if (upload?.start.upload !== request.args.upload) throw notOpen(request.args.upload)
+              const open = upload
+              // A piece the upload cannot take drops the upload.
+              upload = null
+              putPiece(open, request.args)
+              upload = open
+              return connection.send(answer(request, {}))
+            }
+            case 'finish': {
+              if (upload?.start.upload !== request.args.upload) throw notOpen(request.args.upload)
+              const open = upload
+              upload = null
+              finishUpload(open)
+              const photo = photos.keep(open, 'mirror')
+              broadcast({ kind: 'event', topic: 'photos', data: photo })
+              return connection.send(answer(request, photo))
+            }
+            case 'send': {
+              const found = photos.read(request.args.id, 'full')
+              if (found === undefined)
+                return fail(request.id, 'unavailable', noPhoto(request.args.id))
+              const data = toBase64(found.bytes)
+              for (const remote of remotes) remote.send({ kind: 'photo', photo: found.photo, data })
+              return connection.send(answer(request, { phones: remotes.size }))
+            }
+          }
+        } catch (error) {
+          if (!(error instanceof UploadRefusal)) throw error
+          fail(request.id, error.reason === 'storage' ? 'unavailable' : 'invalid', error.message)
+        }
       }
       return {
         receive(message) {
@@ -319,10 +390,12 @@ export function createMockHost(options: MockHostOptions) {
             )
             return
           }
+          if (message.capability === 'photos') return answerPhotos(message)
           connection.send(handle(message))
         },
         close() {
           ended = true
+          upload = null
           uis.delete(connection)
         },
       }
@@ -335,17 +408,63 @@ export function createMockHost(options: MockHostOptions) {
       let ended = false
       const end = () => {
         ended = true
+        upload = null
+        remotes.delete(connection)
         connection.close()
       }
       const refuse = (reason: ControlDeniedReason) => {
         connection.send({ kind: 'denied', reason })
         end()
       }
+      /** The upload open on this socket, and the last one refused, whose other messages are ignored. */
+      let upload: OpenUpload | null = null
+      let refused: string | null = null
+      /** Takes a step of a photo upload from the phone; answers its end, or its first fault. */
+      const receivePhoto = (message: ControlPhotoBegin | ControlPhotoPut | ControlPhotoFinish) => {
+        const id =
+          message.kind === 'photoBegin'
+            ? message.start.upload
+            : message.kind === 'photoPut'
+              ? message.put.upload
+              : message.upload
+        try {
+          if (message.kind === 'photoBegin') {
+            upload = beginUpload(upload, message.start)
+            return
+          }
+          if (upload?.start.upload !== id) {
+            if (id !== refused) throw notOpen(id)
+            return
+          }
+          const open = upload
+          // A piece the upload cannot take, or an end it fails, drops the upload.
+          upload = null
+          if (message.kind === 'photoPut') {
+            putPiece(open, message.put)
+            upload = open
+            return
+          }
+          finishUpload(open)
+          const photo = photos.keep(open, 'phone')
+          broadcast({ kind: 'event', topic: 'photos', data: photo })
+          connection.send({ kind: 'photoSaved', upload: id, photo })
+        } catch (error) {
+          if (!(error instanceof UploadRefusal)) throw error
+          refused = id
+          connection.send({
+            kind: 'photoRefused',
+            upload: id,
+            reason: error.reason,
+            message: withinLimit(error.message),
+          })
+        }
+      }
       return {
         receive(message) {
           if (ended) return
           const isHello = (message as { kind?: unknown } | null)?.kind === 'hello'
-          // After welcome the host sends the remote nothing: a second hello closes the socket.
+          // After welcome the host sends the remote only the answers to its uploads and the photos
+          // the mirror sends it: a second hello closes the socket.
           if (paired && isHello) return end()
           if (!isControlMessage(message)) {
             if (isHello) refuse(controlRefusal(message as RefusedHello))
@@ -354,14 +473,24 @@ export function createMockHost(options: MockHostOptions) {
           if (message.kind === 'hello') {
             if (message.pairingToken !== options.pairingToken) return refuse('bad-token')
             paired = true
+            remotes.add(connection)
             connection.send({ kind: 'welcome', version: 1 })
             return
           }
-          if (message.kind !== 'input' && message.kind !== 'setting') return
+          const fromRemote = ['input', 'setting', 'photoBegin', 'photoPut', 'photoFinish']
+          if (!fromRemote.includes(message.kind)) return
           if (!paired) return connection.send({ kind: 'denied', reason: 'not-paired' })
           if (message.kind === 'input') {
             return broadcast({ kind: 'event', topic: 'control', data: message.input })
           }
+          if (
+            message.kind === 'photoBegin' ||
+            message.kind === 'photoPut' ||
+            message.kind === 'photoFinish'
+          ) {
+            return receivePhoto(message)
+          }
+          if (message.kind !== 'setting') return
           // A link the host would not fetch is ignored; null clears the setting.
           const value = message.value === null ? null : calendarFeedUrl(message.value)
           if (message.value !== null && value === null) return
@@ -369,7 +498,11 @@ export function createMockHost(options: MockHostOptions) {
           else settings.set(message.key, value)
           broadcast({ kind: 'event', topic: 'settings', data: { key: message.key, value } })
         },
-        close() {},
+        close() {
+          ended = true
+          upload = null
+          remotes.delete(connection)
+        },
       }
     },
   }

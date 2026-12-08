@@ -3,6 +3,7 @@ package studio.glasshost.dev
 import studio.glasshost.DisplayPort
 import studio.glasshost.FeedPort
 import studio.glasshost.PermissionPort
+import studio.glasshost.PhotoStorePort
 import studio.glasshost.Ports
 import studio.glasshost.SpeakerPort
 import studio.glasshost.StoragePort
@@ -11,6 +12,10 @@ import studio.glasshost.contract.DisplayInfoOrientation
 import studio.glasshost.contract.KeepAwake
 import studio.glasshost.contract.PermissionStatus
 import studio.glasshost.contract.PermissionStatusPermission
+import studio.glasshost.contract.Photo
+import studio.glasshost.contract.PhotoPart
+import studio.glasshost.contract.PhotoSource
+import studio.glasshost.contract.UploadStart
 import studio.glasshost.contract.Volume
 import java.util.Collections
 
@@ -90,5 +95,30 @@ class FakeFeed(private val feeds: Map<String, String> = emptyMap()) : FeedPort {
     }
 }
 
-fun fakePorts(feed: FeedPort = FakeFeed()) =
-    Ports(FakePermission(), FakePermission(), FakeDisplay(), FakeStorage(), FakeSpeaker(), feed)
+/** Photos in memory: ids 1, 2, 3 and on, as the mock host gives them, listed as it lists them. */
+class FakePhotoStore : PhotoStorePort {
+    private class Kept(val photo: Photo, val full: ByteArray, val thumbnail: ByteArray, val order: Int)
+
+    private val kept = LinkedHashMap<String, Kept>()
+    private var count = 0
+
+    override fun count(): Int = kept.size
+
+    override fun keep(start: UploadStart, source: PhotoSource, full: ByteArray, thumbnail: ByteArray): Photo {
+        count += 1
+        val photo = Photo(count.toString(), start.taken, source, start.width, start.height)
+        kept[photo.id] = Kept(photo, full, thumbnail, count)
+        return photo
+    }
+
+    // Timestamps compare as plain text, as the mock's do: the same format orders by time.
+    override fun list(): List<Photo> = kept.values
+        .sortedWith(compareByDescending<Kept> { it.photo.taken }.thenByDescending { it.order })
+        .map { it.photo }
+
+    override fun read(id: String, part: PhotoPart): Pair<Photo, ByteArray>? =
+        kept[id]?.let { it.photo to if (part == PhotoPart.FULL) it.full else it.thumbnail }
+}
+
+fun fakePorts(feed: FeedPort = FakeFeed(), photos: PhotoStorePort = FakePhotoStore()) =
+    Ports(FakePermission(), FakePermission(), FakeDisplay(), FakeStorage(), FakeSpeaker(), feed, photos)

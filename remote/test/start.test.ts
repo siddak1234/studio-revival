@@ -1,17 +1,17 @@
-import { ControlDeniedError, type Input, memoryPair, type Transport } from '@studio/bridge'
+import { ControlDeniedError, memoryPair, type Transport } from '@studio/bridge'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
-import { type Render, type SetSetting, start } from '../src/start.ts'
+import { type Mirror, type Render, start } from '../src/start.ts'
 import { mirror, watched } from './mirror.ts'
 
 /** The remote's address carries the mirror's /remote URL and the pairing token (src/link.ts). */
 const search = '?mirror=ws%3A%2F%2Fmirror.test%2Fremote&token=abc'
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-/** Records what start draws: "Connected" or not, where input goes, and where settings go. */
+/** Records what start draws: "Connected" or not, and where each control goes. */
 function screen() {
-  const draws: { connected: boolean; send: (input: Input) => void; setSetting: SetSetting }[] = []
-  const render: Render = (connected, send, setSetting) => {
-    draws.push({ connected, send, setSetting })
+  const draws: Mirror[] = []
+  const render: Render = (mirror) => {
+    draws.push(mirror)
   }
   return { draws, render, shown: () => draws.map((draw) => draw.connected) }
 }
@@ -69,6 +69,35 @@ describe('starting the remote', () => {
       { kind: 'setting', key: 'calendarLink', value: 'webcal://example.com/b' },
       { kind: 'setting', key: 'calendarLink', value: null },
     ])
+  })
+
+  it('sends photos to the mirror once connected, and hands on the photos it sends', async () => {
+    const [remote, host] = memoryPair()
+    const kept = { id: '1', taken: '2026-12-08T17:41:00Z', source: 'phone', width: 1, height: 1 }
+    const kinds: string[] = []
+    host.onMessage((message) => {
+      const { kind, upload } = message as { kind: string; upload?: string }
+      kinds.push(kind)
+      if (kind === 'hello') host.send({ kind: 'welcome', version: 1 })
+      if (kind === 'photoFinish') host.send({ kind: 'photoSaved', upload, photo: kept })
+    })
+    const { draws, render } = screen()
+    await start(search, render, opener(remote))
+    const photo = {
+      full: Uint8Array.from([0xff, 0xd8, 0xff]),
+      thumbnail: Uint8Array.from([0xff, 0xd8, 0xff]),
+      width: 1,
+      height: 1,
+      taken: '2026-12-08T17:41:00Z',
+    }
+    await expect(draws[0]?.sendPhoto(photo)).rejects.toThrow('not connected')
+    await expect(draws[1]?.sendPhoto(photo)).resolves.toEqual(kept)
+    expect(kinds).toEqual(['hello', 'photoBegin', 'photoPut', 'photoPut', 'photoFinish'])
+    const got: unknown[] = []
+    draws[1]?.onPhoto((p, jpeg) => got.push([p, jpeg]))
+    host.send({ kind: 'photo', photo: kept, data: '/9j/' })
+    await tick()
+    expect(got).toEqual([[kept, Uint8Array.from([0xff, 0xd8, 0xff])]])
   })
 
   it('stays "Not connected" with no usable link, opens nothing and logs why', async () => {

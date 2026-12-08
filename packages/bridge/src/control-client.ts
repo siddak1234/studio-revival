@@ -2,10 +2,16 @@ import type {
   ControlDenied,
   ControlHello,
   ControlInputMessage,
+  ControlPhotoBegin,
+  ControlPhotoFinish,
+  ControlPhotoPut,
+  ControlPhotoRefused,
   ControlSetting,
   Input,
+  Photo,
   SettingKey,
 } from './generated/glass.ts'
+import { checkPhoto, fromBase64, type NewPhoto, uploadPieces } from './photos.ts'
 import type { Transport } from './transport.ts'
 
 export type ControlDeniedReason = ControlDenied['reason']
@@ -28,6 +34,27 @@ const kindOf = (message: unknown): unknown =>
 const reasonOf = (message: unknown): ControlDeniedReason =>
   asReason((message as { reason?: unknown }).reason)
 
+export type PhotoRefusedReason = ControlPhotoRefused['reason']
+
+/** The mirror dropped a photo the remote sent it (glass.schema.json, ControlPhotoRefused). */
+export class PhotoRefusedError extends Error {
+  readonly reason: PhotoRefusedReason
+  constructor(reason: PhotoRefusedReason, message: string) {
+    super(`the mirror refused the photo (${reason}): ${message}`)
+    this.name = 'PhotoRefusedError'
+    this.reason = reason
+  }
+}
+
+const refusedReasons = {
+  invalid: true,
+  busy: true,
+  storage: true,
+} satisfies Record<PhotoRefusedReason, true>
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
 export class ControlDeniedError extends Error {
   readonly reason: ControlDeniedReason
   constructor(reason: ControlDeniedReason) {
@@ -45,11 +72,20 @@ export class ControlDeniedError extends Error {
 export class ControlClient {
   readonly #transport: Transport
   readonly #closeListeners = new Set<() => void>()
+  /** The uploads the mirror has not answered yet, by upload id. */
+  readonly #uploads = new Map<
+    string,
+    { resolve: (photo: Photo) => void; reject: (e: Error) => void }
+  >()
+  readonly #photoListeners = new Set<(photo: Photo, jpeg: Uint8Array) => void>()
   #closed = false
+  #nextUpload = 1
 
   private constructor(transport: Transport) {
     this.#transport = transport
-    // After welcome the contract has nothing for the host to send the remote.
+    // After welcome the host sends the remote only the answers to its uploads and the photos the
+    // mirror sends it (glass.schema.json, ControlDenied).
+    transport.onMessage((message) => this.#receive(message))
     transport.onClose(() => this.#end())
   }
 
@@ -108,6 +144,46 @@ export class ControlClient {
   }
 
   /**
+   * Sends a photo to the mirror, in pieces, and resolves with it once the mirror keeps it. Rejects
+   * with a RangeError, before sending anything, for a photo over the contract's sizes; with
+   * PhotoRefusedError when the mirror drops it; and with an Error when the session ends first.
+   */
+  sendPhoto(photo: NewPhoto): Promise<Photo> {
+    if (this.#closed) return Promise.reject(new Error('the remote is not connected to the mirror'))
+    try {
+      checkPhoto(photo)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+    const upload = `u${this.#nextUpload++}`
+    const kept = new Promise<Photo>((resolve, reject) =>
+      this.#uploads.set(upload, { resolve, reject }),
+    )
+    const { full, thumbnail, width, height, taken } = photo
+    const begin: ControlPhotoBegin = {
+      kind: 'photoBegin',
+      start: { upload, bytes: full.length, thumbnailBytes: thumbnail.length, width, height, taken },
+    }
+    this.#transport.send(begin)
+    for (const piece of uploadPieces(photo)) {
+      const put: ControlPhotoPut = { kind: 'photoPut', put: { upload, ...piece } }
+      this.#transport.send(put)
+    }
+    const finish: ControlPhotoFinish = { kind: 'photoFinish', upload }
+    this.#transport.send(finish)
+    return kept
+  }
+
+  /**
+   * Calls `listener` with each photo the mirror sends the phone (photos.send): the photo and its
+   * full JPEG. Returns an unsubscribe function.
+   */
+  onPhoto(listener: (photo: Photo, jpeg: Uint8Array) => void): () => void {
+    this.#photoListeners.add(listener)
+    return () => this.#photoListeners.delete(listener)
+  }
+
+  /**
    * Calls `listener` once when the connection ends, from either side, so the caller can show it
    * and reconnect. If it has already ended, `listener` is called soon after. Returns an
    * unsubscribe function.
@@ -131,9 +207,46 @@ export class ControlClient {
     this.#transport.close()
   }
 
+  /**
+   * The host's messages after welcome. What this client acts on, their kind, upload id, reason and
+   * data, is checked first; a photo is passed on as the host sent it, as CapabilityClient passes on
+   * its results.
+   */
+  #receive(message: unknown): void {
+    if (!isObject(message)) return
+    const { kind, upload } = message
+    if (kind === 'photoSaved' || kind === 'photoRefused') {
+      const pending = typeof upload === 'string' ? this.#uploads.get(upload) : undefined
+      if (pending === undefined) return
+      this.#uploads.delete(upload as string)
+      if (kind === 'photoSaved' && isObject(message.photo)) {
+        pending.resolve(message.photo as unknown as Photo)
+      } else {
+        const reason =
+          typeof message.reason === 'string' && Object.hasOwn(refusedReasons, message.reason)
+            ? (message.reason as PhotoRefusedReason)
+            : 'invalid'
+        pending.reject(new PhotoRefusedError(reason, String(message.message ?? '')))
+      }
+    } else if (kind === 'photo' && isObject(message.photo) && typeof message.data === 'string') {
+      let jpeg: Uint8Array
+      try {
+        jpeg = fromBase64(message.data)
+      } catch {
+        return
+      }
+      const photo = message.photo as unknown as Photo
+      for (const listener of [...this.#photoListeners]) listener(photo, jpeg)
+    }
+  }
+
   #end(): void {
     if (this.#closed) return
     this.#closed = true
+    for (const { reject } of this.#uploads.values()) {
+      reject(new Error('the connection to the mirror ended before it kept the photo'))
+    }
+    this.#uploads.clear()
     for (const listener of [...this.#closeListeners]) listener()
     this.#closeListeners.clear()
   }

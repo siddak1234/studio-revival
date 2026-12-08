@@ -13,6 +13,7 @@
     "@playwright/test": "1.56.1",
     "@studio/config": "workspace:*",
     "@studio/data": "workspace:*",
+    "@studio/media": "workspace:*",
     "@types/node": "24.19.4",
     "typescript": "7.0.2"
   }

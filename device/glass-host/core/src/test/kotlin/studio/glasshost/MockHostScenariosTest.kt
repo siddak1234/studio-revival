@@ -1,6 +1,8 @@
 package studio.glasshost
 
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -18,6 +20,7 @@ import studio.glasshost.dev.fakePorts
 import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.io.encoding.Base64
 
 /**
  * The scenarios of tooling/preview/test/mock-host.test.ts, the reference behaviour of glass-host,
@@ -126,8 +129,11 @@ class MockHostScenariosTest {
         }
 
         @Test
-        fun `answers all 13 operations by the schema for an app that lists every capability`() {
-            val all = AppManifest("kitchen-sink", setOf("camera", "mic", "display", "storage", "speaker", "settings", "calendar"))
+        fun `answers all 19 operations by the schema for an app that lists every capability`() {
+            val all = AppManifest(
+                "kitchen-sink",
+                setOf("camera", "mic", "display", "storage", "speaker", "settings", "calendar", "photos"),
+            )
             start(AppManifests { listOf(all) }).ui("kitchen-sink").checkAllOperations("kitchen-sink")
         }
 
@@ -310,6 +316,185 @@ class MockHostScenariosTest {
                 agenda.next(),
             )
             assertEquals(listOf("https://example.com/a.ics", "https://example.com/gone.ics"), feed.fetched)
+        }
+    }
+
+    @Nested
+    inner class `mock photos` {
+        private val full = jpeg(20_000, 1)
+        private val thumbnail = jpeg(100, 2)
+
+        private fun uploadStart(upload: String, taken: String = TAKEN) =
+            """{"upload":"$upload","bytes":20000,"thumbnailBytes":100,"width":1080,"height":1440,"taken":"$taken"}"""
+
+        /** An upload's pieces, as CapabilityClient.photos.add and ControlClient.sendPhoto send them. */
+        private fun pieces(upload: String) = listOf(
+            """{"upload":"$upload","part":"thumbnail","offset":0,"data":"${Base64.encode(thumbnail)}"}""",
+            """{"upload":"$upload","part":"full","offset":0,"data":"${Base64.encode(full.copyOfRange(0, 12_288))}"}""",
+            """{"upload":"$upload","part":"full","offset":12288,"data":"${Base64.encode(full.copyOfRange(12_288, 20_000))}"}""",
+        )
+
+        private fun photo(id: String, source: String, taken: String = TAKEN) =
+            """{"id":"$id","taken":"$taken","source":"$source","width":1080,"height":1440}"""
+
+        /** Sends a whole upload from a paired phone. */
+        private fun TestSocket.sendPhoto(upload: String, taken: String = TAKEN) {
+            send("""{"kind":"photoBegin","start":${uploadStart(upload, taken)}}""")
+            for (piece in pieces(upload)) send("""{"kind":"photoPut","put":$piece}""")
+            send("""{"kind":"photoFinish","upload":"$upload"}""")
+        }
+
+        /** An upload of 8 and 4 bytes, small enough to fault by hand. */
+        private val small = """{"upload":"u1","bytes":8,"thumbnailBytes":4,"width":2,"height":2,"taken":"$TAKEN"}"""
+
+        @Test
+        fun `keeps a photo an app uploads in pieces, and tells the apps that list photos`() {
+            val h = start()
+            val album = h.ui("album")
+            val clock = h.ui("clock")
+            val camera = h.ui("album")
+            var id = 0
+            fun ask(op: String, args: String?) = "${++id}".also { camera.send(request(it, "album", "photos", op, args)) }
+            assertEquals(success(ask("begin", uploadStart("u1")), "photos", "begin", "{}"), camera.next())
+            for (piece in pieces("u1")) assertEquals(success(ask("put", piece), "photos", "put", "{}"), camera.next())
+            val kept = photo("1", "mirror")
+            val finish = ask("finish", """{"upload":"u1"}""")
+            // The uploading socket's app lists photos too, so the event reaches it first, as the mock sends it.
+            assertEquals(event("photos", kept), camera.next())
+            assertEquals(success(finish, "photos", "finish", kept), camera.next())
+            assertEquals(event("photos", kept), album.next())
+            assertEquals(emptyList<Any>(), clock.drain())
+            assertEquals(success(ask("list", null), "photos", "list", """{"photos":[$kept]}"""), camera.next())
+            val data = Base64.encode(full)
+            assertEquals(
+                success(ask("get", """{"id":"1","part":"full"}"""), "photos", "get", """{"id":"1","part":"full","data":"$data"}"""),
+                camera.next(),
+            )
+            assertEquals(unavailable(ask("get", """{"id":"2","part":"full"}"""), "no photo 2 is on the mirror"), camera.next())
+        }
+
+        @Test
+        fun `keeps the photos the phone sends, answers that each is kept, and lists the newest first`() {
+            val h = start()
+            val phone = h.remote()
+            val older = "2026-12-01T09:00:00Z"
+            for ((i, taken) in listOf(older, TAKEN, TAKEN).withIndex()) {
+                val upload = "u${i + 1}"
+                phone.sendPhoto(upload, taken)
+                assertEquals(
+                    json("""{"kind":"photoSaved","upload":"$upload","photo":${photo("${i + 1}", "phone", taken)}}"""),
+                    phone.next(),
+                )
+            }
+            val album = h.ui("album")
+            album.send(request("1", "album", "photos", "list"))
+            // Taken at the same second, the one kept last comes first.
+            val list = listOf(photo("3", "phone"), photo("2", "phone"), photo("1", "phone", older))
+            assertEquals(success("1", "photos", "list", """{"photos":[${list.joinToString(",")}]}"""), album.next())
+        }
+
+        @Test
+        fun `refuses an app's upload at its first fault, with what is wrong, and drops it`() {
+            val album = start().ui("album")
+            val full = { offset: Int, data: String -> """{"upload":"u1","part":"full","offset":$offset,"data":"$data"}""" }
+            val thumbnail = { data: String -> """{"upload":"u1","part":"thumbnail","offset":0,"data":"$data"}""" }
+            val steps = listOf(
+                "begin" to small,
+                "begin" to small.replace("\"u1\"", "\"u2\""),
+                "put" to full(4, "AAAA"),
+                "put" to full(0, "AAAA"),
+                "begin" to small,
+                "put" to thumbnail("AAAAAAAA"),
+                "begin" to small,
+                "put" to thumbnail("AAAAA"),
+                "begin" to small,
+                "finish" to """{"upload":"u1"}""",
+                "begin" to small,
+                "put" to full(0, "AAAAAAAAAAA="),
+                "put" to thumbnail("/9j/2w=="),
+                "finish" to """{"upload":"u1"}""",
+            )
+            for ((i, step) in steps.withIndex()) album.send(request("${i + 1}", "album", "photos", step.first, step.second))
+            val said = steps.map {
+                val answer = album.next()
+                if (answer["ok"] == JsonPrimitive(true)) {
+                    "ok"
+                } else {
+                    val error = answer.getValue("error") as JsonObject
+                    "${error.getValue("code").toString().trim('"')}: ${error.getValue("message").toString().trim('"')}"
+                }
+            }
+            assertEquals(
+                listOf(
+                    "ok",
+                    "invalid: another upload is open on this socket: finish it first",
+                    "invalid: the full piece at 4 does not start where the last ended, at 0",
+                    "invalid: no upload u1 is open on this socket",
+                    "ok",
+                    "invalid: the thumbnail piece at 0 runs past the 4 bytes the upload opened with",
+                    "ok",
+                    "invalid: a piece is not whole, canonical base64",
+                    "ok",
+                    "invalid: the upload is not whole: the full has 0 of 8 bytes",
+                    "ok",
+                    "ok",
+                    "ok",
+                    "invalid: the full is not a JPEG",
+                ),
+                said,
+            )
+        }
+
+        @Test
+        fun `refuses a phone's upload once, at its first fault, and ignores the rest of it`() {
+            val remote = start().remote()
+            val put = { upload: String, offset: Int -> """{"kind":"photoPut","put":{"upload":"$upload","part":"full","offset":$offset,"data":"AAAA"}}""" }
+            remote.send("""{"kind":"photoBegin","start":$small}""")
+            remote.send("""{"kind":"photoBegin","start":${small.replace("\"u1\"", "\"u2\"")}}""")
+            remote.send(put("u2", 0))
+            remote.send(put("u1", 4))
+            remote.send(put("u1", 0))
+            remote.send("""{"kind":"photoFinish","upload":"u1"}""")
+            remote.send("""{"kind":"photoFinish","upload":"u3"}""")
+            val refused = { upload: String, reason: String, message: String ->
+                json("""{"kind":"photoRefused","upload":"$upload","reason":"$reason","message":"$message"}""")
+            }
+            assertEquals(
+                listOf(
+                    refused("u2", "busy", "another upload is open on this socket: finish it first"),
+                    refused("u1", "invalid", "the full piece at 4 does not start where the last ended, at 0"),
+                    refused("u3", "invalid", "no upload u3 is open on this socket"),
+                ),
+                remote.drain(),
+            )
+        }
+
+        @Test
+        fun `refuses photo messages before pairing, and keeps the socket open`() {
+            val remote = start().connect(Side.REMOTE)
+            remote.send("""{"kind":"photoBegin","start":$small}""")
+            remote.send("""{"kind":"photoPut","put":{"upload":"u1","part":"full","offset":0,"data":"AAAA"}}""")
+            remote.send("""{"kind":"photoFinish","upload":"u1"}""")
+            assertEquals(List(3) { json("""{"kind":"denied","reason":"not-paired"}""") }, remote.drain())
+        }
+
+        @Test
+        fun `sends a photo, whole, to every paired phone, and says how many it went to`() {
+            // The mock's scenario also closes a third phone first; that close reaches this server on
+            // another thread than the send, so GlassHostTest holds it instead.
+            val h = start()
+            val a = h.remote()
+            val b = h.remote()
+            a.sendPhoto("u1")
+            assertEquals(json("""{"kind":"photoSaved","upload":"u1","photo":${photo("1", "phone")}}"""), a.next())
+            val album = h.ui("album")
+            album.send(request("1", "album", "photos", "send", """{"id":"1"}"""))
+            assertEquals(success("1", "photos", "send", """{"phones":2}"""), album.next())
+            val sent = json("""{"kind":"photo","photo":${photo("1", "phone")},"data":"${Base64.encode(full)}"}""")
+            assertEquals(sent, a.next())
+            assertEquals(sent, b.next())
+            album.send(request("2", "album", "photos", "send", """{"id":"9"}"""))
+            assertEquals(unavailable("2", "no photo 9 is on the mirror"), album.next())
         }
     }
 
