@@ -66,7 +66,9 @@ export const pageDots = {
   inactive: 'rgba(255,255,255,.4)',
 } as const
 
-/** Our own motion, not a copy of Apple's (plan p. 14). The board scales a focused icon over 0.2 s. */
+/**
+ * Our own motion, not a copy of Apple's (plan p. 14). The board scales a focused icon over 0.2 s.
+ */
 export const motion = {
   focus: { duration: '0.2s', easing: 'ease' },
 } as const

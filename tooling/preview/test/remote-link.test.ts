@@ -10,7 +10,10 @@ import { createMockHost, type MockHost } from '../mock/host.ts'
 import { DEV_PAIRING_TOKEN } from '../shared.ts'
 import { linkRemote, type RemoteStatus } from '../src/remote-link.ts'
 
-/** Opens memory transports to `host`'s /remote, as connectWebSocket opens sockets to the dev server. */
+/**
+ * Opens memory transports to `host`'s /remote, as connectWebSocket opens sockets to the dev
+ * server.
+ */
 function opener(host: MockHost) {
   const ends: Transport[] = []
   const open = vi.fn(async (_url: string) => {
@@ -144,5 +147,63 @@ describe('the dev remote link', () => {
     expect(open).toHaveBeenCalledTimes(2)
     expect(logged).not.toHaveBeenCalled()
     stop()
+  })
+
+  it('logs each outage once, and tries again every second by default', async () => {
+    const host = newHost()
+    const { open, ends } = opener(host)
+    let away = true
+    let attempts = 0
+    const p = panel()
+    const stop = linkRemote({
+      url: 'ws://x/remote',
+      pairingToken: DEV_PAIRING_TOKEN,
+      open: (url) => {
+        attempts++
+        return away ? Promise.reject(new Error('could not connect')) : open(url)
+      },
+      ...p,
+    })
+    await settle()
+    await vi.advanceTimersByTimeAsync(999)
+    // No second attempt before a full second has passed.
+    expect(attempts).toBe(1)
+    expect(logged).toHaveBeenCalledTimes(1)
+    away = false
+    await vi.advanceTimersByTimeAsync(1)
+    expect(attempts).toBe(2)
+    expect(p.statuses.at(-1)).toEqual({ text: 'Connected', connected: true })
+    away = true
+    ends.at(-1)?.close()
+    await settle()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(logged).toHaveBeenCalledTimes(2)
+    expect(logged.mock.calls.map((call) => call[0])).toEqual(['No mock host:', 'No mock host:'])
+    stop()
+  })
+
+  it('stop closes the connection, drops the client, shows Not connected and tries nothing more', async () => {
+    const host = newHost()
+    const { open, ends } = opener(host)
+    const p = panel()
+    const stop = linkRemote({
+      url: 'ws://x/remote',
+      pairingToken: DEV_PAIRING_TOKEN,
+      open,
+      ...p,
+      retryMs: 10,
+    })
+    await settle()
+    let hostSawClose = false
+    ends[0]?.onClose(() => {
+      hostSawClose = true
+    })
+    stop()
+    await settle()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(hostSawClose).toBe(true)
+    expect(p.client.current).toBeNull()
+    expect(p.statuses.at(-1)).toEqual({ text: 'Not connected', connected: false })
+    expect(open).toHaveBeenCalledTimes(1)
   })
 })

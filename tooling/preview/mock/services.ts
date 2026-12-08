@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
+import { requestTarget } from './target.ts'
 
 /** Board data from the Closet board (Closet.dc.html), with prices null until a store is picked. */
 const catalog = JSON.parse(
@@ -74,19 +75,16 @@ async function render(req: IncomingMessage, res: ServerResponse) {
  */
 export function servicesMiddleware() {
   return (req: IncomingMessage, res: ServerResponse, next: Next) => {
-    let url: URL
-    try {
-      url = new URL(`http://mock${req.url ?? '/'}`)
-    } catch {
-      return next()
-    }
-    if (!url.pathname.startsWith('/api/')) return next()
-    const route = `${req.method} ${url.pathname}`
+    // Origin form (/api/...) or absolute form (http://host/api/...); any other target, and any
+    // path outside /api/, such as //x/api/..., goes to the next handler.
+    const target = requestTarget(req.url)
+    if (target === null || !target.path.startsWith('/api/')) return next()
+    const route = `${req.method} ${target.path}`
     if (route === 'GET /api/catalog/categories') {
       return send(res, 200, 'application/json', JSON.stringify(catalog))
     }
     if (route === 'GET /api/weather-proxy/forecast') {
-      const { searchParams: q } = url
+      const { query: q } = target
       if (!inRange(q.get('latitude'), 90) || !inRange(q.get('longitude'), 180)) {
         return problem(res, 400, 'latitude and longitude are required and must be in range')
       }

@@ -270,7 +270,7 @@ data class CapabilityHello(
     }
 }
 
-/** The host's answer to a hello it cannot accept; the host then closes the socket. version: the hello is for this protocol but names another version number. invalid: any other hello that does not match CapabilityHello, for example another protocol, no version, or a malformed app id. */
+/** The host's answer to a first hello it cannot accept; the host then closes the socket. version: the hello is for this protocol but names another version number. invalid: any other hello that does not match CapabilityHello, for example another protocol, no version, or a malformed app id. A second hello, whatever it holds, gets no answer: the host closes the socket. */
 data class CapabilityDenied(
     val reason: CapabilityDeniedReason,
 ) : CapabilityMessage {

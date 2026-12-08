@@ -82,19 +82,32 @@ function padded(message: object, bytes: number): string {
   return text + ' '.repeat(bytes - Buffer.byteLength(text))
 }
 
-/** Sends a raw HTTP upgrade request for `target` and waits a moment. */
-async function rawUpgrade(target: string) {
-  const raw = tcp(port, '127.0.0.1')
+/**
+ * Sends a raw HTTP upgrade request for `target`, with `frame` in the same write if given, and
+ * returns what came back within a moment.
+ */
+async function rawUpgrade(target: string, at: number = port, frame: Buffer = Buffer.alloc(0)) {
+  const raw = tcp(at, '127.0.0.1')
   await new Promise<void>((resolve) => raw.on('connect', resolve))
   const answer: string[] = []
   raw.on('data', (data) => answer.push(String(data)))
-  raw.write(
+  raw.on('error', () => {})
+  const request =
     `GET ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
-      'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
-  )
+    'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'
+  raw.write(Buffer.concat([Buffer.from(request), frame]))
   await new Promise((resolve) => setTimeout(resolve, 50))
   raw.destroy()
   return answer.join('')
+}
+
+/** A masked text frame header that announces `length` bytes, more than any limit allows. */
+function oversizedFrameHeader(length: number): Buffer {
+  const header = Buffer.alloc(14)
+  header[0] = 0x81
+  header[1] = 0x80 | 127
+  header.writeBigUInt64BE(BigInt(length), 2)
+  return header
 }
 
 describe('the mock host on a real socket', () => {
@@ -156,13 +169,146 @@ describe('the mock host on a real socket', () => {
     expect(await attempt('/ui').opened).toBe(true)
   })
 
-  it('ignores upgrades for other targets, including ones that do not parse, and stays up', async () => {
-    // '//' made the old parser throw; 'http://[::1/ui' does not parse even with a base.
-    for (const target of ['//', '//ui', 'http://[::1/ui', '/elsewhere']) {
+  it('ignores upgrades for other targets and ones that do not parse, and stays up', async () => {
+    // '//' once stopped the server. An origin-form target is its path as written, so //x/ui is
+    // not /ui; 'http://[::1/ui' does not parse.
+    const targets = [
+      '//',
+      '//ui',
+      '//x/ui',
+      '//x/remote',
+      '/\\x/ui',
+      'http://[::1/ui',
+      '/elsewhere',
+    ]
+    for (const target of targets) {
       expect(await rawUpgrade(target), target).toBe('')
     }
     expect(logged).toEqual([])
     expect(await attempt('/ui').opened).toBe(true)
+  })
+
+  it('serves an upgrade whose target is in absolute form', async () => {
+    const answer = await rawUpgrade(`http://127.0.0.1:${port}/remote`)
+    expect(answer.startsWith('HTTP/1.1 101')).toBe(true)
+  })
+
+  it('stays up when a bad frame comes with an upgrade whose handling fails', async () => {
+    const throwing = createMockHost({ manifests: () => [], pairingToken: DEV_PAIRING_TOKEN })
+    throwing.connectUi = () => {
+      throw new Error('connectUi failed')
+    }
+    const other = await serve(throwing)
+    extra.push(other.server)
+    await rawUpgrade('/ui', other.port, oversizedFrameHeader(MESSAGE_LIMITS.ui * 2))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(logged).toContain('mock host: upgrade: connectUi failed')
+    // The bad frame's error reached the socket's own listener, not the process.
+    expect(logged).toContain('mock host: Max payload size exceeded')
+    expect(await attempt('/remote', {}, other.port).opened).toBe(true)
+  })
+
+  it('passes no frame on once it has closed a socket itself, for a binary frame or a failure', async () => {
+    const received: unknown[] = []
+    const counting = createMockHost({ manifests: () => [], pairingToken: DEV_PAIRING_TOKEN })
+    counting.connectRemote = () => ({
+      receive(message) {
+        received.push(message)
+        if ((message as { fail?: boolean }).fail) throw new Error('the session failed')
+      },
+      close() {},
+    })
+    const other = await serve(counting)
+    extra.push(other.server)
+    // A binary frame closes the socket (1003); the text frame right behind it reaches nothing.
+    const binary = attempt('/remote', {}, other.port)
+    await binary.opened
+    binary.socket.send(Buffer.from([1, 2, 3]))
+    binary.socket.send(JSON.stringify({ after: 'the binary frame' }))
+    expect(await binary.closed).toBe(1003)
+    // A failure on a message that is not a request closes the socket (1011); the same holds.
+    const failing = attempt('/remote', {}, other.port)
+    await failing.opened
+    failing.socket.send(JSON.stringify({ fail: true }))
+    failing.socket.send(JSON.stringify({ after: 'the failure' }))
+    expect(await failing.closed).toBe(1011)
+    expect(received).toEqual([{ fail: true }])
+  })
+
+  it('acts on nothing a remote sends after its refused hello, though ws still delivers it', async () => {
+    const ui = await CapabilityClient.connect(
+      await connectWebSocket(`ws://127.0.0.1:${port}/ui`),
+      'clock',
+    )
+    const inputs: unknown[] = []
+    ui.onControl((input) => inputs.push(input))
+    const remote = attempt('/remote')
+    await remote.opened
+    const hello = { kind: 'hello', protocol: 'control', version: 1 }
+    // The same shape as the real token, one character off: refused as bad-token.
+    const wrong = DEV_PAIRING_TOKEN.slice(0, -1) + (DEV_PAIRING_TOKEN.endsWith('a') ? 'b' : 'a')
+    remote.socket.send(JSON.stringify({ ...hello, pairingToken: wrong }))
+    remote.socket.send(JSON.stringify({ ...hello, pairingToken: DEV_PAIRING_TOKEN }))
+    remote.socket.send(JSON.stringify({ kind: 'input', input: { action: 'select' } }))
+    await remote.closed
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(remote.replies).toEqual([{ kind: 'denied', reason: 'bad-token' }])
+    expect(inputs).toEqual([])
+    ui.close()
+  })
+
+  it('ignores what a remote sends after a second hello, though ws still delivers it', async () => {
+    const ui = await CapabilityClient.connect(
+      await connectWebSocket(`ws://127.0.0.1:${port}/ui`),
+      'clock',
+    )
+    const inputs: unknown[] = []
+    ui.onControl((input) => inputs.push(input))
+    const remote = attempt('/remote')
+    await remote.opened
+    const hello = {
+      kind: 'hello',
+      protocol: 'control',
+      version: 1,
+      pairingToken: DEV_PAIRING_TOKEN,
+    }
+    remote.socket.send(JSON.stringify(hello))
+    await expect.poll(() => remote.replies).toEqual([{ kind: 'welcome', version: 1 }])
+    remote.socket.send(JSON.stringify(hello))
+    remote.socket.send(JSON.stringify({ kind: 'input', input: { action: 'select' } }))
+    await remote.closed
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(inputs).toEqual([])
+    ui.close()
+  })
+
+  it('acts on nothing a page sends after its second hello, though ws still delivers it', async () => {
+    manifests = () => [{ id: 'clock', label: 'Clock', capabilities: ['storage'] }]
+    const page = attempt('/ui')
+    await page.opened
+    const hello = { kind: 'hello', protocol: 'capability', version: 1, app: 'clock' }
+    page.socket.send(JSON.stringify(hello))
+    await expect.poll(() => page.replies).toEqual([{ kind: 'welcome', version: 1 }])
+    page.socket.send(JSON.stringify(hello))
+    page.socket.send(
+      JSON.stringify({
+        kind: 'request',
+        id: '1',
+        app: 'clock',
+        capability: 'storage',
+        op: 'set',
+        args: { key: 'after', value: 'second hello' },
+      }),
+    )
+    await page.closed
+    expect(page.replies).toEqual([{ kind: 'welcome', version: 1 }])
+    // The set that followed the second hello did nothing.
+    const clock = await CapabilityClient.connect(
+      await connectWebSocket(`ws://127.0.0.1:${port}/ui`),
+      'clock',
+    )
+    await expect(clock.storage.get('after')).resolves.toBeNull()
+    clock.close()
   })
 
   it('ends an upgrade whose handling fails, logs why, and stays up', async () => {

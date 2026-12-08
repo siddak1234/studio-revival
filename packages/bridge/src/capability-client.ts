@@ -147,9 +147,9 @@ export class CapabilityClient {
    * Sends one request; resolves with its result or rejects with a CapabilityError. The client
    * checks each answer's envelope: an answer with no `ok` of true or false, one that echoes
    * another capability or op than the request's, a success without a result object, or a failure
-   * without a known error code is rejected as `internal`. The result's own fields are not checked here; the hosts' conformance
-   * tests check them against glass.schema.json. A call the connection's end cuts off, or made
-   * after it, is rejected as `unavailable`.
+   * without a known error code is rejected as `internal`. The result's own fields are not checked
+   * here; the hosts' conformance tests check them against glass.schema.json. A call the
+   * connection's end cuts off, or made after it, is rejected as `unavailable`.
    */
   call<C extends CapabilityCall>(call: C): Promise<CapabilityResult<C>> {
     if (this.#closed) {
@@ -305,7 +305,12 @@ export class CapabilityClient {
     // Every event's data in the contract is an object; anything else would reach a typed
     // listener as one.
     const { data } = message
-    if (message.kind === 'event' && typeof data === 'object' && data !== null) {
+    if (
+      message.kind === 'event' &&
+      typeof data === 'object' &&
+      data !== null &&
+      !Array.isArray(data)
+    ) {
       const listeners = this.#listeners.get(message.topic as CapabilityTopic)
       for (const listener of [...(listeners ?? [])]) listener(data)
     }

@@ -17,7 +17,9 @@ export interface ShellProps {
 /** The board's page count (its "pages" default). Paging itself is Phase 3 work. */
 const BOARD_PAGES = 2
 
-/** The home view: the shell that mounts the other apps (plan p. 8), drawn to the Home view board. */
+/**
+ * The home view: the shell that mounts the other apps (plan p. 8), drawn to the Home view board.
+ */
 export default function Shell({ apps, onInput }: ShellProps) {
   const iconApps = useMemo(() => iconAppIds(apps), [apps])
   const appIds = useMemo(() => new Set(apps.map((app) => app.manifest.id)), [apps])

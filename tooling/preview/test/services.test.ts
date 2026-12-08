@@ -1,5 +1,11 @@
 import { readFileSync } from 'node:fs'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http'
 import type { AddressInfo } from 'node:net'
 import Ajv2020 from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
@@ -169,8 +175,30 @@ describe('mock services, edge cases', () => {
     expect(response.headers.get('content-type')).toBe('application/problem+json')
   })
 
-  it.each(['//', 'http://[::1/x'])(
-    'passes the request target %s, which is not under /api/, to the next handler',
+  it("weather-proxy: 200 at the spec's inclusive bounds", async () => {
+    for (const query of ['latitude=90&longitude=-180', 'latitude=-90&longitude=180']) {
+      expect((await fetch(`${base}/weather-proxy/forecast?${query}`)).status, query).toBe(200)
+    }
+  })
+
+  it('serves a request whose target is in absolute form', async () => {
+    const { port } = server.address() as AddressInfo
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const outgoing = httpRequest(
+        { host: '127.0.0.1', port, path: `http://127.0.0.1:${port}/api/catalog/categories` },
+        (response) => {
+          response.resume()
+          resolve(response.statusCode)
+        },
+      )
+      outgoing.on('error', reject)
+      outgoing.end()
+    })
+    expect(status).toBe(200)
+  })
+
+  it.each(['//', '//x/api/catalog/categories', 'http://[::1/x'])(
+    'passes the request target %s, which names no /api/ path, to the next handler',
     (target) => {
       let passed = false
       servicesMiddleware()({ url: target } as IncomingMessage, {} as ServerResponse, () => {

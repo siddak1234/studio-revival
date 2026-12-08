@@ -3,9 +3,13 @@ import { CapabilityClient, CapabilityDeniedError } from '../src/capability-clien
 import { keepConnected } from '../src/reconnect.ts'
 import { memoryPair, type Transport } from '../src/transport.ts'
 
-/** A host end that welcomes each hello; `close()` drops its current connection. */
+/**
+ * A host end that welcomes each hello; `close()` drops its current connection, and `closes()`
+ * counts the connections that have ended.
+ */
 function host() {
   let current: Transport | null = null
+  let closes = 0
   const hellos: unknown[] = []
   return {
     hellos,
@@ -17,11 +21,15 @@ function host() {
         hellos.push(message)
         end.send({ kind: 'welcome', version: 1 })
       })
+      end.onClose(() => {
+        closes++
+      })
       return ui
     },
     close() {
       current?.close()
     },
+    closes: () => closes,
   }
 }
 
@@ -188,7 +196,7 @@ describe('keepConnected', () => {
     expect(hostSawClose).toBe(true)
   })
 
-  it('reports nothing and retries nothing when a connection ends after stop', async () => {
+  it('stop ends the connection without reporting it or retrying', async () => {
     const mirror = host()
     const events: string[] = []
     let attempts = 0
@@ -203,11 +211,36 @@ describe('keepConnected', () => {
     })
     await settle()
     stop()
-    mirror.close()
     await settle()
     await vi.advanceTimersByTimeAsync(100)
+    expect(mirror.closes()).toBe(1)
     expect(events).toEqual(['up'])
     expect(attempts).toBe(1)
+  })
+
+  it('treats a connection that ends as soon as it is welcomed as an end, and tries again', async () => {
+    let attempts = 0
+    const events: string[] = []
+    const stop = keepConnected({
+      connect: async () => {
+        attempts++
+        const [ui, end] = memoryPair()
+        end.onMessage(() => {
+          end.send({ kind: 'welcome', version: 1 })
+          if (attempts === 1) end.close()
+        })
+        return CapabilityClient.connect(ui, 'home')
+      },
+      connected: () => events.push('up'),
+      disconnected: (error, report) => events.push(`down ${String(error)} ${report}`),
+      retryMs: 10,
+    })
+    await settle()
+    expect(events).toEqual(['up', 'down null true'])
+    await vi.advanceTimersByTimeAsync(10)
+    expect(events).toEqual(['up', 'down null true', 'up'])
+    expect(attempts).toBe(2)
+    stop()
   })
 
   it('waits one second between attempts unless told otherwise', async () => {
