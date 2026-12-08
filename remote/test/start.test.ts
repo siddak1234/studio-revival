@@ -79,6 +79,38 @@ describe('starting the remote', () => {
     expect(logged).toHaveBeenCalledWith('Not connected to the mirror:', error)
   })
 
+  it('draws "Not connected" again when the connection drops, and input then goes nowhere', async () => {
+    const [remote, host] = memoryPair()
+    const received = mirror(host)
+    const { draws, render, shown } = screen()
+    await start(search, render, opener(remote))
+    host.close()
+    await tick()
+    expect(shown()).toEqual([false, true, false])
+    // The "Connected" draw's input, pressed before the redraw lands, goes nowhere and throws nothing.
+    expect(() => draws[1]?.send({ action: 'home' })).not.toThrow()
+    draws[2]?.send({ action: 'back' })
+    await tick()
+    expect(received).toEqual([
+      { kind: 'hello', protocol: 'control', version: 1, pairingToken: 'abc' },
+    ])
+    expect(logged).toHaveBeenCalledWith('Not connected to the mirror:', 'the connection ended')
+  })
+
+  it('draws "Not connected" again when the mirror refuses the remote after the welcome', async () => {
+    const [remote, host] = memoryPair()
+    mirror(host)
+    const { render, shown } = screen()
+    await start(search, render, opener(remote))
+    host.send({ kind: 'denied', reason: 'not-paired' })
+    await tick()
+    expect(shown()).toEqual([false, true, false])
+    expect(logged).toHaveBeenCalledWith(
+      'Not connected to the mirror:',
+      'the mirror refused the remote: not-paired',
+    )
+  })
+
   it('stays "Not connected" when the mirror refuses the token, and closes the socket', async () => {
     const [remote, host] = memoryPair()
     mirror(host, { kind: 'denied', reason: 'bad-token' })
