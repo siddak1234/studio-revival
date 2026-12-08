@@ -1,0 +1,9 @@
+{
+  "name": "@studio/provisioning",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Phase 1: the read-out of a Studio Mirror over authorized ADB (README.md). Python's standard library only.",
+  "scripts": {
+    "test": "python3 -m unittest discover -s ."
+  }
+}
