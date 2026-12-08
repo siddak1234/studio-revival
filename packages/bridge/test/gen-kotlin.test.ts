@@ -30,6 +30,22 @@ describe('gen-kotlin', () => {
     expect(kotlin).toContain('return when (o["action"]) {')
   })
 
+  it('keeps comment delimiters in a description from opening or closing a Kotlin comment', () => {
+    // Kotlin block comments nest: an unsplit `/*` comments out the rest of the file.
+    const description = 'Read from apps/*/app.manifest.json; /* a note */, **/ and */* too.'
+    const described = schema({ A: { ...objectWith({ type: 'string' }), description } })
+    const doc = generateKotlin(described)
+      .split('\n')
+      .find((line) => line.startsWith('/** Read from apps/'))
+    expect(doc).toBeDefined()
+    const text = (doc as string).slice('/**'.length, -'*/'.length)
+    expect(text).not.toContain('/*')
+    expect(text).not.toContain('*/')
+    expect(doc).toBe(
+      '/** Read from apps/ * /app.manifest.json; / * a note * /, ** / and * / * too. */',
+    )
+  })
+
   it('stops on a keyword it does not translate, rather than drop the rule', () => {
     const withFormat = schema({ A: objectWith({ type: 'string', format: 'email' }) })
     expect(() => generateKotlin(withFormat)).toThrow(/"format"/)

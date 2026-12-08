@@ -163,9 +163,14 @@ function doubleLiteral(value: number): string {
   return Number.isInteger(value) ? `${value}.0` : String(value)
 }
 
+/**
+ * A KDoc line. Kotlin block comments nest, so a description's `/*` would open a comment that never
+ * closes, and its `*` + `/` would end the KDoc early: both are split with a space. Splitting every
+ * `*` + `/` first leaves no `*` before a `/`, so splitting `/*` next cannot make a new one.
+ */
 function kdoc(lines: readonly string[], indent: string): string[] {
   if (lines.length === 0) return []
-  const text = lines.join(' ').replaceAll('*/', '* /')
+  const text = lines.join(' ').replaceAll('*/', '* /').replaceAll('/*', '/ *')
   return [`${indent}/** ${text} */`]
 }
 
@@ -739,7 +744,9 @@ class ContractViolation(val path: String, val reason: String) :
     IllegalArgumentException((if (path.isEmpty()) "the message" else path) + " " + reason)`
 
 // Shared by every type above. Values are read as JSON.parse reads them (numbers become doubles), so
-// a value passes here exactly when it passes the schema in ajv, the TypeScript side's validator.
+// a value passes here exactly when it passes the schema in ajv, the TypeScript side's validator,
+// with one exception: an integer must also fit in 32 bits (Kotlin Int), which the schema does not
+// require (device/glass-host/README.md, choice 6).
 const HELPERS = `private val JSON_NUMBER = Regex("-?(?:0|[1-9][0-9]*)(?:\\\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 
 private fun JsonElement.objectAt(at: String): JsonObject =

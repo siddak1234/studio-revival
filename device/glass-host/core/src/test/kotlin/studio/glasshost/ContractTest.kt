@@ -18,7 +18,8 @@ import studio.glasshost.contract.Volume
 
 /**
  * The generated Kotlin types against glass.schema.json: they accept a message exactly when the
- * schema does, and what they write back is the message they read. The first tables are
+ * schema does, but for an integer past 32 bits (README, choice 6; pinned in GlassHostTest), and what
+ * they write back is the message they read. The first tables are
  * packages/bridge/test/contract.test.ts's; the corpus then mutates a valid message of every kind.
  */
 class ContractTest {

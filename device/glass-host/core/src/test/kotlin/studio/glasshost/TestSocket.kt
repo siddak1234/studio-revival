@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
 import studio.glasshost.contract.CapabilityMessage
 import studio.glasshost.contract.ControlMessage
+import java.io.IOException
 import java.net.InetAddress
 import java.net.URI
 import java.net.http.HttpClient
@@ -155,36 +156,44 @@ class TestSocket private constructor(private val side: Side) : WebSocket.Listene
     }
 }
 
-/** A running GlassServer on free ports, with the client sockets a test opens, closed and checked at the end. */
+/**
+ * A running GlassServer on free ports, with the client sockets a test opens, closed and checked at
+ * the end, when no listener may have stopped. `/remote` listens on [remoteAddress].
+ */
 class Harness(
     manifests: AppManifests = AppManifests { TEST_MANIFESTS },
     val ports: Ports = fakePorts(),
+    remoteAddress: InetAddress = IPV4_LOOPBACK,
 ) {
+    /** The listeners the server reported stopped. */
+    private val failures: MutableList<IOException> = Collections.synchronizedList(ArrayList())
+
     val server = GlassServer(
         GlassHost(manifests, PairingCheck { it == DEV_PAIRING_TOKEN }, ports),
         uiPort = 0,
-        remoteAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)),
+        remoteAddress = remoteAddress,
         remotePort = 0,
+        onFailure = { failures.add(it) },
     ).also { it.start() }
 
     private val sockets = ArrayList<TestSocket>()
 
-    fun connect(side: Side, path: String = side.path): TestSocket {
-        val port = if (side == Side.UI) server.uiPort else server.remotePort
-        return TestSocket.connect(side, port, path = path).also { sockets.add(it) }
-    }
+    fun port(side: Side): Int = if (side == Side.UI) server.uiPort else server.remotePort
+
+    fun connect(side: Side, path: String = side.path, address: String = "127.0.0.1"): TestSocket =
+        TestSocket.connect(side, port(side), address, path).also { sockets.add(it) }
 
     /** A /ui socket that said hello as [app] and was welcomed. */
-    fun ui(app: String): TestSocket {
-        val socket = connect(Side.UI)
+    fun ui(app: String, address: String = "127.0.0.1"): TestSocket {
+        val socket = connect(Side.UI, address = address)
         socket.send("""{"kind":"hello","protocol":"capability","version":1,"app":"$app"}""")
         assertEquals(json("""{"kind":"welcome","version":1}"""), socket.next())
         return socket
     }
 
     /** A /remote socket that paired with [token] and was welcomed. */
-    fun remote(token: String = DEV_PAIRING_TOKEN): TestSocket {
-        val socket = connect(Side.REMOTE)
+    fun remote(token: String = DEV_PAIRING_TOKEN, address: String = "127.0.0.1"): TestSocket {
+        val socket = connect(Side.REMOTE, address = address)
         socket.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$token"}""")
         assertEquals(json("""{"kind":"welcome","version":1}"""), socket.next())
         return socket
@@ -203,8 +212,11 @@ class Harness(
             }
             server.stop()
         }
+        assertEquals(emptyList<IOException>(), failures.toList(), "a listener stopped while the test ran")
     }
 }
+
+val IPV4_LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
 fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 

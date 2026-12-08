@@ -3,18 +3,28 @@ package studio.glasshost
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.fail
+import org.junit.jupiter.api.Assumptions.abort
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import studio.glasshost.contract.Volume
 import java.io.IOException
 import java.net.ConnectException
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.http.WebSocketHandshakeException
-import java.nio.ByteBuffer
 import java.util.Collections
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /** What glass-host adds around the mock host's behaviour: where it listens and how it reads sockets. */
 class GlassServerTest {
@@ -23,7 +33,8 @@ class GlassServerTest {
     private fun start(
         manifests: AppManifests = AppManifests { TEST_MANIFESTS },
         ports: Ports = fakePorts(),
-    ) = Harness(manifests, ports).also { harness = it }
+        remoteAddress: InetAddress = IPV4_LOOPBACK,
+    ) = Harness(manifests, ports, remoteAddress).also { harness = it }
 
     @AfterEach
     fun stop() {
@@ -34,23 +45,25 @@ class GlassServerTest {
         assertThrows(ExecutionException::class.java) { connect() }.cause!!
 
     @Test
-    fun `listens for the Capability API on 127_0_0_1 only`() {
-        val h = start()
+    fun `listens for the Capability API on 127_0_0_1 only, wherever the Control protocol listens`() {
+        val other = otherLoopback()
+        val h = start(remoteAddress = other)
         h.ui("clock")
-        // Bound to every interface, the port would also answer on the IPv6 loopback address.
+        // Bound to the Control protocol's address, or to every address, /ui would answer here too.
         assertInstanceOf(
             ConnectException::class.java,
-            refusal { TestSocket.connect(Side.UI, h.server.uiPort, address = "[::1]") },
+            refusal { TestSocket.connect(Side.UI, h.server.uiPort, address = uriHost(other)) },
         )
     }
 
     @Test
-    fun `listens for the Control protocol on the address it is given`() {
-        val h = start()
-        h.remote()
+    fun `listens for the Control protocol on the address it is given, and only there`() {
+        val other = otherLoopback()
+        val h = start(remoteAddress = other)
+        h.remote(address = uriHost(other))
         assertInstanceOf(
             ConnectException::class.java,
-            refusal { TestSocket.connect(Side.REMOTE, h.server.remotePort, address = "[::1]") },
+            refusal { TestSocket.connect(Side.REMOTE, h.server.remotePort, address = "127.0.0.1") },
         )
     }
 
@@ -65,11 +78,30 @@ class GlassServerTest {
     }
 
     @Test
-    fun `matches the path as the mock does, ignoring the query`() {
+    fun `ignores the query, whatever characters a browser leaves in it, as the mock's URL parsing does`() {
         val h = start()
-        val socket = h.connect(Side.UI, "/ui?from=test")
-        socket.send("""{"kind":"hello","protocol":"capability","version":1,"app":"clock"}""")
-        assertEquals(json("""{"kind":"welcome","version":1}"""), socket.next())
+        val targets = listOf("/ui?from=test", "/ui?x={}", "/ui?q=a|b", "/ui?a=%zz", "/ui?c=^`\\", "/ui#top")
+        for (target in targets) {
+            val (socket, status) = RawSocket.upgrade(Side.UI, h.server.uiPort, target)
+            socket.use {
+                assertTrue(status.startsWith("HTTP/1.1 101 "), "$target: $status")
+                it.send("""{"kind":"hello","protocol":"capability","version":1,"app":"clock"}""")
+                assertEquals(json("""{"kind":"welcome","version":1}"""), it.next())
+            }
+        }
+        val (remote, status) = RawSocket.upgrade(Side.REMOTE, h.server.remotePort, """/remote?t={"a":1}""")
+        remote.use { assertTrue(status.startsWith("HTTP/1.1 101 "), status) }
+    }
+
+    @Test
+    fun `compares the path as sent, resolving no dot segments`() {
+        assertEquals("/ui", GlassServer.pathOf("/ui?x=1#y"))
+        assertEquals("/x/../ui", GlassServer.pathOf("/x/../ui?x=1"))
+        val h = start()
+        for (target in listOf("/x/../ui", "/./ui", "/other?x={}", "/ui/")) {
+            val (socket, status) = RawSocket.upgrade(Side.UI, h.server.uiPort, target)
+            socket.use { assertTrue(status.startsWith("HTTP/1.1 404 "), "$target: $status") }
+        }
     }
 
     @Test
@@ -102,7 +134,7 @@ class GlassServerTest {
         socket.send("""{"kind":"request","id":7,"app":"clock","capability":"camera","op":"status"}""")
         socket.send("""["kind","request"]""")
         // 40 emoji: 40 characters to the schema, 80 to the mock's `id.length`, which it checks.
-        val emoji = "\uD83D\uDE00".repeat(40)
+        val emoji = "😀".repeat(40)
         socket.send("""{"kind":"request","id":"$emoji","app":"clock","capability":"camera","op":"keepAwake"}""")
         assertEquals(emptyList<Any>(), socket.drain())
     }
@@ -209,8 +241,9 @@ class GlassServerTest {
         val server = GlassServer(
             GlassHost(AppManifests { TEST_MANIFESTS }, throwing, fakePorts()),
             uiPort = 0,
-            remoteAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)),
+            remoteAddress = IPV4_LOOPBACK,
             remotePort = 0,
+            onFailure = { escaped.add(it) },
         )
         try {
             server.start()
@@ -227,52 +260,163 @@ class GlassServerTest {
         assertEquals(emptyList<Throwable>(), escaped.toList())
     }
 
-    @Test
-    fun `closes a socket whose message is over 100 MiB, the mock's ws limit`() {
+    @ParameterizedTest
+    @EnumSource(Side::class)
+    fun `reads a message of exactly its listener's limit, and closes one a byte longer with 1009`(side: Side) {
         val h = start()
-        Socket("127.0.0.1", h.server.uiPort).use { socket ->
-            socket.soTimeout = 5_000
-            val output = socket.getOutputStream()
-            val input = socket.getInputStream()
-            output.write(
-                (
-                    "GET /ui HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
-                    ).toByteArray(Charsets.US_ASCII),
-            )
-            val response = StringBuilder()
-            while (!response.endsWith("\r\n\r\n")) response.append(input.read().toChar())
-            assertEquals("HTTP/1.1 101", response.substring(0, 12))
-            // A masked text frame header announcing 100 MiB + 1 bytes; the payload never follows.
-            val header = ByteBuffer.allocate(14)
-                .put(0x81.toByte())
-                .put((0x80 or 127).toByte())
-                .putLong(100L * 1024 * 1024 + 1)
-                .put(byteArrayOf(1, 2, 3, 4))
-            output.write(header.array())
-            output.flush()
-            assertEquals(0x88, input.read(), "expected a close frame")
-            val length = input.read()
-            val code = (input.read() shl 8) or input.read()
-            assertEquals(true, length >= 2)
-            assertEquals(1009, code)
+        RawSocket.open(side, h.port(side)).use { socket ->
+            socket.send(padded(side.hello, side.limit))
+            assertEquals(WELCOME, socket.next())
+        }
+        RawSocket.open(side, h.port(side)).use { socket ->
+            // The header alone; the payload never follows.
+            socket.frame(RawSocket.TEXT, ByteArray(0), announced = side.limit + 1L)
+            assertEquals(1009, socket.closeCode())
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Side::class)
+    fun `reserves nothing for a frame announcing more than its listener's limit, so headers cannot fill the heap`(
+        side: Side,
+    ) {
+        val h = start()
+        // Java-WebSocket reserves a frame's announced length when its header arrives, so before the
+        // limits a few headers announcing the mock's 100 MiB filled the heap and stopped the listener.
+        val headers = minOf(Runtime.getRuntime().maxMemory() / MOCK_LIMIT + 2, 100L)
+        repeat(headers.toInt()) {
+            RawSocket.open(side, h.port(side)).use { socket ->
+                socket.frame(RawSocket.TEXT, ByteArray(0), announced = MOCK_LIMIT)
+                assertEquals(1009, socket.closeCode())
+            }
+        }
+        RawSocket.open(side, h.port(side)).use { socket ->
+            socket.send(side.hello)
+            assertEquals(WELCOME, socket.next())
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Side::class)
+    fun `counts a message in fragments whole, and closes it with 1009 once it passes the limit`(side: Side) {
+        val h = start()
+        val limit = side.limit
+        RawSocket.open(side, h.port(side)).use { socket ->
+            val text = padded(side.hello, limit)
+            socket.checkAgreement(text)
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            socket.frame(RawSocket.TEXT, bytes.copyOfRange(0, limit / 2), fin = false)
+            socket.frame(RawSocket.CONTINUATION, bytes.copyOfRange(limit / 2, limit - 1), fin = false)
+            socket.frame(RawSocket.CONTINUATION, bytes.copyOfRange(limit - 1, limit))
+            assertEquals(WELCOME, socket.next())
+        }
+        RawSocket.open(side, h.port(side)).use { socket ->
+            val half = ByteArray(limit / 2) { ' '.code.toByte() }
+            socket.frame(RawSocket.TEXT, half, fin = false)
+            socket.frame(RawSocket.CONTINUATION, half, fin = false)
+            // One byte past the limit, before the message's last frame.
+            socket.frame(RawSocket.CONTINUATION, byteArrayOf(' '.code.toByte()), fin = false)
+            assertEquals(1009, socket.closeCode())
         }
     }
 
     @Test
+    fun `reads the largest message each contract bounds, with every character escaped`() {
+        val emoji = "😀"
+        // Each string is at the schema's maximum: one character more breaks the contract.
+        assertNotEquals(emptyList<String>(), Side.UI.errors(request(emoji.repeat(65), "clock", "camera", "status")))
+        assertNotEquals(emptyList<String>(), Side.UI.errors(request("1", "clock", "storage", "get", """{"key":"${"k".repeat(129)}"}""")))
+        assertNotEquals(
+            emptyList<String>(),
+            Side.UI.errors(request("1", "clock", "storage", "set", """{"key":"k","value":"${emoji.repeat(65_537)}"}""")),
+        )
+        assertNotEquals(
+            emptyList<String>(),
+            Side.REMOTE.errors("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"${emoji.repeat(257)}"}"""),
+        )
+        val id = emoji.repeat(64)
+        val set = escapedJson(
+            mapOf(
+                "kind" to "request",
+                "id" to id,
+                "app" to "clock",
+                "capability" to "storage",
+                "op" to "set",
+                "args" to mapOf("key" to "k".repeat(128), "value" to emoji.repeat(65_536)),
+            ),
+        )
+        // The sizes GlassServer's limits are set from.
+        assertEquals(788_346, set.toByteArray(Charsets.UTF_8).size)
+        val hello = escapedJson(
+            mapOf("kind" to "hello", "protocol" to "control", "version" to 1, "pairingToken" to emoji.repeat(256)),
+        )
+        assertEquals(3_354, hello.toByteArray(Charsets.UTF_8).size)
+        val h = start()
+        RawSocket.open(Side.UI, h.server.uiPort).use { socket ->
+            socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "capability", "version" to 1, "app" to "clock")))
+            assertEquals(WELCOME, socket.next())
+            socket.send(set)
+            assertEquals(success(id, "storage", "set", "{}"), socket.next())
+        }
+        RawSocket.open(Side.REMOTE, h.server.remotePort).use { socket ->
+            socket.send(hello)
+            assertEquals(json("""{"kind":"denied","reason":"bad-token"}"""), socket.next())
+        }
+    }
+
+    @Test
+    fun `reports a listener the library stops after a fatal error, and keeps the other serving`() {
+        // A frame this long cannot be reserved on this heap, so its header alone runs the library out of memory.
+        val announced = Int.MAX_VALUE - 64L
+        assumeTrue(Runtime.getRuntime().maxMemory() < announced, "the test heap could hold the frame")
+        val failures = LinkedBlockingQueue<IOException>()
+        val server = GlassServer(
+            GlassHost(AppManifests { TEST_MANIFESTS }, PairingCheck { it == DEV_PAIRING_TOKEN }, fakePorts()),
+            uiPort = 0,
+            remoteAddress = IPV4_LOOPBACK,
+            remotePort = 0,
+            onFailure = { failures.add(it) },
+            uiMessageLimit = GlassServer.UI_MESSAGE_LIMIT,
+            remoteMessageLimit = Int.MAX_VALUE,
+        )
+        try {
+            server.start()
+            RawSocket.open(Side.REMOTE, server.remotePort).use { socket ->
+                socket.frame(RawSocket.TEXT, ByteArray(0), announced = announced)
+                val failure = failures.poll(TestSocket.TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    ?: fail("glass-host did not report the stopped listener")
+                assertTrue(failure.message!!.contains("/remote"), failure.message)
+            }
+            awaitRefused(server.remotePort)
+            val ui = TestSocket.connect(Side.UI, server.uiPort)
+            ui.send("""{"kind":"hello","protocol":"capability","version":1,"app":"clock"}""")
+            assertEquals(WELCOME, ui.next())
+            ui.checkContract()
+            ui.close()
+        } finally {
+            server.stop()
+        }
+        assertEquals(emptyList<IOException>(), failures.toList(), "a stop was reported twice, or stop() was")
+    }
+
+    @Test
     fun `fails to start when a port is taken, and leaves nothing listening`() {
-        ServerSocket(0, 1, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))).use { taken ->
+        ServerSocket(0, 1, IPV4_LOOPBACK).use { taken ->
+            val failures = LinkedBlockingQueue<IOException>()
             val server = GlassServer(
                 GlassHost(AppManifests { TEST_MANIFESTS }, PairingCheck { false }, fakePorts()),
                 uiPort = taken.localPort,
-                remoteAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)),
+                remoteAddress = IPV4_LOOPBACK,
                 remotePort = 0,
+                onFailure = { failures.add(it) },
             )
             assertThrows(IOException::class.java) { server.start() }
             assertInstanceOf(
                 ConnectException::class.java,
                 refusal { TestSocket.connect(Side.REMOTE, server.remotePort) },
             )
+            // start() reports a listener that cannot listen by throwing; onFailure is for one lost later.
+            assertNull(failures.poll(TestSocket.QUIET_MILLIS, TimeUnit.MILLISECONDS))
         }
     }
 
@@ -284,5 +428,65 @@ class GlassServerTest {
         h.server.stop()
         assertEquals(1001, ui.awaitClose())
         assertEquals(1001, remote.awaitClose())
+    }
+
+    private companion object {
+        /** The mock's limit: `ws`'s default `maxPayload`. */
+        const val MOCK_LIMIT = 100L * 1024 * 1024
+
+        val WELCOME = json("""{"kind":"welcome","version":1}""")
+
+        val Side.limit: Int
+            get() = if (this == Side.UI) GlassServer.UI_MESSAGE_LIMIT else GlassServer.REMOTE_MESSAGE_LIMIT
+
+        /** A hello glass-host welcomes on this side's socket. */
+        val Side.hello: String
+            get() = if (this == Side.UI) {
+                """{"kind":"hello","protocol":"capability","version":1,"app":"clock"}"""
+            } else {
+                """{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}"""
+            }
+
+        /** [message] with spaces after its opening brace, to [size] bytes of UTF-8. */
+        fun padded(message: String, size: Int): String {
+            val padding = size - message.toByteArray(Charsets.UTF_8).size
+            return "{" + " ".repeat(padding) + message.substring(1)
+        }
+
+        /** JSON in which every character of every string, keys included, is written as a `\u` escape. */
+        fun escapedJson(value: Any): String = when (value) {
+            is String -> buildString {
+                append('"')
+                for (char in value) append("\\u%04x".format(char.code))
+                append('"')
+            }
+            is Int -> value.toString()
+            is Map<*, *> -> value.entries.joinToString(",", "{", "}") { (key, item) ->
+                escapedJson(key as String) + ":" + escapedJson(item!!)
+            }
+            else -> error("cannot write $value")
+        }
+
+        /**
+         * A loopback address other than 127.0.0.1 that this machine can listen on, so that the two
+         * listeners' addresses differ: the IPv6 loopback, or 127.0.0.2 where only IPv4 is set up.
+         */
+        fun otherLoopback(): InetAddress {
+            val candidates = listOf(InetAddress.getByName("::1"), InetAddress.getByAddress(byteArrayOf(127, 0, 0, 2)))
+            return candidates.firstOrNull { address -> runCatching { ServerSocket(0, 1, address).close() }.isSuccess }
+                ?: abort("this machine has no loopback address but 127.0.0.1")
+        }
+
+        fun uriHost(address: InetAddress): String =
+            if (address is Inet6Address) "[${address.hostAddress}]" else address.hostAddress
+
+        /** Waits until nothing listens on [port] at 127.0.0.1. */
+        fun awaitRefused(port: Int) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TestSocket.TIMEOUT_SECONDS)
+            while (runCatching { Socket(IPV4_LOOPBACK, port).close() }.isSuccess) {
+                if (System.nanoTime() > deadline) fail<Unit>("port $port still accepts connections")
+                Thread.sleep(10)
+            }
+        }
     }
 }

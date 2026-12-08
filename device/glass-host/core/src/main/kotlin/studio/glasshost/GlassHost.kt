@@ -54,7 +54,11 @@ interface Connection<in M> {
     fun close()
 }
 
-/** What the transport calls for each parsed message and when the socket closes. */
+/**
+ * What the transport calls for each parsed message and when the socket closes. Close is final: a
+ * message handed over after it is ignored. [GlassServer] can hand one over late when a socket closes
+ * while that message is still being read, because Java-WebSocket may report the close on another thread.
+ */
 interface Session {
     fun receive(message: JsonElement)
 
@@ -94,8 +98,11 @@ class GlassHost(
     private inner class UiSession(val connection: Connection<CapabilityMessage>) : Session {
         private var app: String? = null
         private var allowed: Set<String> = emptySet()
+        private var closed = false
 
         override fun receive(message: JsonElement) {
+            // A hello read after the close would register a socket that is gone for events.
+            if (closed) return
             val decoded = try {
                 CapabilityMessage.fromJson(message)
             } catch (violation: ContractViolation) {
@@ -114,6 +121,7 @@ class GlassHost(
         }
 
         override fun close() {
+            closed = true
             uis.remove(this)
         }
 
@@ -201,8 +209,10 @@ class GlassHost(
 
     private inner class RemoteSession(private val connection: Connection<ControlMessage>) : Session {
         private var paired = false
+        private var closed = false
 
         override fun receive(message: JsonElement) {
+            if (closed) return
             val decoded = try {
                 ControlMessage.fromJson(message)
             } catch (violation: ContractViolation) {
@@ -228,7 +238,9 @@ class GlassHost(
             }
         }
 
-        override fun close() = Unit
+        override fun close() {
+            closed = true
+        }
     }
 }
 

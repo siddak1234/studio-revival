@@ -1,11 +1,15 @@
 package studio.glasshost
 
 import org.java_websocket.WebSocket
+import org.java_websocket.WebSocketImpl
 import org.java_websocket.drafts.Draft
 import org.java_websocket.drafts.Draft_6455
+import org.java_websocket.enums.Opcode
 import org.java_websocket.exceptions.InvalidDataException
+import org.java_websocket.exceptions.LimitExceededException
 import org.java_websocket.exceptions.WebsocketNotConnectedException
 import org.java_websocket.framing.CloseFrame
+import org.java_websocket.framing.Framedata
 import org.java_websocket.handshake.ClientHandshake
 import org.java_websocket.handshake.ServerHandshakeBuilder
 import org.java_websocket.server.WebSocketServer
@@ -14,7 +18,6 @@ import studio.glasshost.contract.ControlMessage
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
@@ -23,6 +26,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * glass-host's local WebSocket server (decision 12, docs/plan/README.md): the Capability API at
@@ -33,29 +37,48 @@ import java.util.concurrent.TimeUnit
  *
  * Messages are handled as the mock host's transport handles them (tooling/preview/mock/plugin.ts):
  * text `JSON.parse` would reject is dropped, a binary message is read as UTF-8 text, and a message
- * larger than 100 MiB, the `ws` library's default limit, closes the socket. Every call into [host]
- * runs on one thread, in the order the messages arrive.
+ * over the listener's limit closes the socket with 1009. The limits are set from the contracts
+ * ([UI_MESSAGE_LIMIT], [REMOTE_MESSAGE_LIMIT]), not from `ws`'s 100 MiB, because Java-WebSocket
+ * reserves a frame's whole announced length as soon as its header arrives. Every call into [host]
+ * runs on one thread, each socket's messages in the order they arrive; a socket's close can reach
+ * the host before a message that was still being read, which the host then ignores ([Session]).
  *
- * Port 0 picks a free port; [uiPort] and [remotePort] report the ports bound.
+ * Port 0 picks a free port; [uiPort] and [remotePort] report the ports bound. [onFailure] is called,
+ * on a library thread, when a listener stops serving after [start] for any reason but [stop]:
+ * Java-WebSocket stops a listener for good after a fatal error in one of its threads, such as
+ * running out of memory. The other listener keeps serving.
  */
-class GlassServer(
+class GlassServer internal constructor(
     private val host: GlassHost,
     uiPort: Int,
     remoteAddress: InetAddress,
     remotePort: Int,
+    private val onFailure: (IOException) -> Unit,
+    uiMessageLimit: Int,
+    remoteMessageLimit: Int,
 ) {
+    constructor(
+        host: GlassHost,
+        uiPort: Int,
+        remoteAddress: InetAddress,
+        remotePort: Int,
+        onFailure: (IOException) -> Unit,
+    ) : this(host, uiPort, remoteAddress, remotePort, onFailure, UI_MESSAGE_LIMIT, REMOTE_MESSAGE_LIMIT)
+
     private val hostThread: ExecutorService = Executors.newSingleThreadExecutor { task ->
         Thread(task, "glass-host")
     }
     private val uiListener = Listener<CapabilityMessage>(
         InetSocketAddress(LOOPBACK, uiPort),
         "/ui",
+        uiMessageLimit,
         encode = { it.toJson().toString() },
         connect = host::connectUi,
     )
     private val remoteListener = Listener<ControlMessage>(
         InetSocketAddress(remoteAddress, remotePort),
         "/remote",
+        remoteMessageLimit,
         encode = { it.toJson().toString() },
         connect = host::connectRemote,
     )
@@ -82,6 +105,8 @@ class GlassServer(
 
     /** Closes every socket, stops both listeners and the host thread. */
     fun stop() {
+        uiListener.stopping = true
+        remoteListener.stopping = true
         uiListener.stop(STOP_TIMEOUT_MILLIS)
         remoteListener.stop(STOP_TIMEOUT_MILLIS)
         hostThread.shutdown()
@@ -111,7 +136,7 @@ class GlassServer(
             try {
                 socket.send(encode(message))
             } catch (e: WebsocketNotConnectedException) {
-                // The socket closed first; its close reaches the host next.
+                // The socket has closed; the host hears of it through Session.close.
             }
         }
 
@@ -125,13 +150,23 @@ class GlassServer(
     private inner class Listener<M>(
         address: InetSocketAddress,
         private val path: String,
+        limit: Int,
         private val encode: (M) -> String,
         private val connect: (Connection<M>) -> Session,
-    ) : WebSocketServer(address, listOf<Draft>(Draft_6455(emptyList(), MAX_MESSAGE_BYTES))) {
+    ) : WebSocketServer(address, listOf<Draft>(MessageLimit(limit))) {
         val started = CountDownLatch(1)
 
         @Volatile
         var failure: Exception? = null
+
+        /** Set before [GlassServer.stop] stops this listener, so that its stop is not reported. */
+        @Volatile
+        var stopping = false
+
+        @Volatile
+        private var listening = false
+
+        private val reported = AtomicBoolean(false)
 
         private val links = ConcurrentHashMap<WebSocket, Link<M>>()
 
@@ -147,7 +182,20 @@ class GlassServer(
         }
 
         override fun onStart() {
+            listening = true
             started.countDown()
+        }
+
+        /** Every stop comes here: [GlassServer.stop]'s, and the library's own after a fatal error. */
+        override fun stop(timeout: Int, closeMessage: String?) {
+            try {
+                super.stop(timeout, closeMessage)
+            } finally {
+                // The library interrupts its own stop after a fatal error, so this runs in finally.
+                if (listening && !stopping && reported.compareAndSet(false, true)) {
+                    onFailure(IOException("glass-host stopped listening for $path on port $port: $closeMessage"))
+                }
+            }
         }
 
         override fun onOpen(conn: WebSocket, handshake: ClientHandshake) {
@@ -181,16 +229,62 @@ class GlassServer(
         }
     }
 
-    private companion object {
-        val LOOPBACK: InetAddress = InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1))
-        const val MAX_MESSAGE_BYTES = 100 * 1024 * 1024
-        const val STOP_TIMEOUT_MILLIS = 2_000
+    internal companion object {
+        /**
+         * The largest message `/ui` reads: 1 MiB. Counting only what the schema bounds, with the app
+         * id `clock` and every character of every string written as a `\u` escape (12 bytes for one
+         * outside the Basic Multilingual Plane), the Capability API's largest message, a storage.set
+         * with a 65,536-character value, is 788,346 bytes; the limit is that rounded up to a power of
+         * two (README.md, choice 11).
+         */
+        const val UI_MESSAGE_LIMIT = 1 shl 20
 
-        /** The request path, resolved as the mock's `new URL(request.url, 'http://localhost').pathname`. */
-        fun pathOf(target: String): String? = try {
-            URI("http://localhost").resolve(target).rawPath
-        } catch (e: IllegalArgumentException) {
-            null
+        /**
+         * The largest message `/remote` reads: 4 KiB, the Control protocol's largest message counted
+         * the same way, a hello with a 256-character pairing token (3,354 bytes), rounded up.
+         */
+        const val REMOTE_MESSAGE_LIMIT = 1 shl 12
+
+        private val LOOPBACK: InetAddress = InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1))
+        private const val STOP_TIMEOUT_MILLIS = 2_000
+
+        /**
+         * The path of a request target: the target up to its query or fragment. For any target a
+         * browser sends, that is the mock's `new URL(request.url, 'http://localhost').pathname`.
+         * Unlike it, dot segments (`/x/../ui`) and a full URL (`http://host/ui`) are not resolved.
+         */
+        fun pathOf(target: String): String {
+            val end = target.indexOfFirst { it == '?' || it == '#' }
+            return if (end < 0) target else target.substring(0, end)
         }
     }
+}
+
+/**
+ * RFC 6455 framing that closes a socket with 1009 once a message passes [limit] bytes, as `ws` does
+ * with its `maxPayload`. Draft_6455 checks each frame's announced length against [limit] at its
+ * header, before it reserves that length, but checks a fragmented message's total only at its first
+ * and last frames, keeping every fragment in between; so the running total is checked here at each
+ * frame. A socket's unfinished message thus holds at most [limit] bytes, plus one frame being read.
+ */
+private class MessageLimit(private val limit: Int) : Draft_6455(emptyList(), limit) {
+    /** The bytes of the fragmented message being read; a socket's frames are read on one library thread. */
+    private var fragments = 0L
+
+    override fun processFrame(webSocketImpl: WebSocketImpl, frame: Framedata) {
+        val size = frame.payloadData.remaining()
+        when (frame.opcode) {
+            Opcode.TEXT, Opcode.BINARY -> fragments = if (frame.isFin) 0 else size.toLong()
+            Opcode.CONTINUOUS -> {
+                fragments += size
+                if (fragments > limit) throw LimitExceededException("Message limit reached.", limit)
+                if (frame.isFin) fragments = 0
+            }
+            else -> Unit
+        }
+        super.processFrame(webSocketImpl, frame)
+    }
+
+    /** The library copies the draft for each socket; the copy must keep the limit. */
+    override fun copyInstance(): Draft = MessageLimit(limit)
 }
