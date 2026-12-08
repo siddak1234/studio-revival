@@ -12,7 +12,7 @@ export interface RemoteStatus {
 }
 
 export interface LinkRemoteOptions {
-  /** The mock host's /remote address. */
+  /** The host's /remote address: the mock host's, or the one the harness's query names. */
   url: string
   pairingToken: string
   /** Gets the status the panel shows. */
@@ -25,7 +25,7 @@ export interface LinkRemoteOptions {
 }
 
 /**
- * Pairs the dev remote with the mock host, and again whenever the connection ends (keepConnected).
+ * Pairs the dev remote with the host, and again whenever the connection ends (keepConnected).
  * A refused hello shows "Refused" and its reason, is logged as a refusal and is not retried; a host
  * that cannot be reached shows "Not connected" and is logged once per outage. Returns a function
  * that stops it: it closes the connection, drops the client and shows "Not connected".
@@ -42,11 +42,11 @@ export function linkRemote(options: LinkRemoteOptions): () => void {
       use(null)
       if (error instanceof ControlDeniedError) {
         show({ text: `Refused: ${error.reason}`, connected: false })
-        console.error('The mock host refused the dev remote:', error)
+        console.error('The Control protocol host refused the dev remote:', error)
         return
       }
       show({ text: 'Not connected', connected: false })
-      if (error !== null && report) console.error('No mock host:', error)
+      if (error !== null && report) console.error('No Control protocol host:', error)
     },
     isFinal: (error) => error instanceof ControlDeniedError,
     ...(options.retryMs === undefined ? {} : { retryMs: options.retryMs }),

@@ -1,8 +1,6 @@
 package studio.glasshost
 
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -14,6 +12,8 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import studio.glasshost.contract.CapabilityMessage
 import studio.glasshost.contract.ControlMessage
+import studio.glasshost.dev.DEV_PAIRING_TOKEN
+import studio.glasshost.dev.fakePorts
 import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
@@ -127,42 +127,7 @@ class MockHostScenariosTest {
         @Test
         fun `answers all 11 operations by the schema for an app that lists every capability`() {
             val all = AppManifest("kitchen-sink", setOf("camera", "mic", "display", "storage", "speaker"))
-            val client = start(AppManifests { listOf(all) }).ui("kitchen-sink")
-            val prompt = """{"available":true,"permission":"prompt"}"""
-            val granted = """{"available":true,"permission":"granted"}"""
-            // Each operation, its arguments and its result, in the mock scenario's order.
-            val calls = listOf(
-                Triple("camera.status", null, prompt),
-                Triple("camera.request", null, granted),
-                Triple("mic.status", null, prompt),
-                Triple("mic.request", null, granted),
-                Triple("mic.status", null, granted),
-                Triple("display.info", null, DISPLAY),
-                Triple("display.keepAwake", """{"on":true}""", """{"on":true}"""),
-                Triple("storage.set", """{"key":"k","value":"v"}""", "{}"),
-                Triple("storage.get", """{"key":"k"}""", """{"value":"v"}"""),
-                Triple("storage.remove", """{"key":"k"}""", "{}"),
-                Triple("speaker.getVolume", null, """{"level":0.5}"""),
-                Triple("speaker.setVolume", """{"level":0.2}""", """{"level":0.2}"""),
-            )
-            val events = ArrayList<JsonObject>()
-            for ((i, call) in calls.withIndex()) {
-                val (operation, args, result) = call
-                val (capability, op) = operation.split(".")
-                val id = "${i + 1}"
-                client.send(request(id, "kitchen-sink", capability, op, args))
-                // TestSocket checks every message against the schema as it arrives.
-                var answer = client.next()
-                while (answer["kind"] == JsonPrimitive("event")) {
-                    events.add(answer)
-                    answer = client.next()
-                }
-                assertEquals(success(id, capability, op, result), answer, operation)
-            }
-            assertEquals(
-                listOf(event("camera", granted), event("mic", granted), event("speaker", """{"level":0.2}""")),
-                events,
-            )
+            start(AppManifests { listOf(all) }).ui("kitchen-sink").checkAllOperations("kitchen-sink")
         }
 
         @Test

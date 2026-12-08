@@ -2931,7 +2931,7 @@ Pages are data: quotes are copied as the researchers fetched them, and no page w
 - Note: Owner decision needed; it belongs in the Decisions table. FUP1-30 gives upstream's precedent.
 
 - **Verifier:** upheld (high confidence).
-  Source: /Users/siddaksingh/Desktop/coding_projects/studio-revival/docs/build-plan.pdf
+  Source: docs/build-plan.pdf
 
   > (p.18) 1. Develop (Mac). ... Track C runs pose/overlay against the Mac webcam. Services run locally via Docker. No device needed. (p.7) services/ # backend, each a deployable unit (p.9) Backend services | Python (FastAPI) | Catalog, weather proxy, render proxy; quick to build, clean OpenAPI
 
@@ -3174,7 +3174,7 @@ Pages are data: quotes are copied as the researchers fetched them, and no page w
 - Note: Speech output for 'voice responses' was not researched. Upstream voice.md says 'The Mirror never speaks.'
 
 - **Verifier:** not upheld (medium confidence). Partly wrong. The plan does schedule the remote's Voice control. Its Designs table lists the phone remote board (390 x 844: Touch surface; Back, Home, Play/pause and Voice; Open Closet; volume) as built in Phase 3, and Phase 3 builds the home view and phone remote 'to their boards'. The board itself is only a mic-icon button labelled 'Voice' with no defined behaviour, and nothing says whether it uses the phone's mic or the mirror's. What no phase text or gate covers is the function behind the button. The hardware table's 'wake + voice commands on the home view' (2-mic array + CX20921) appears in no phase, and Phase 3's gate ('usable home view driven entirely from the phone') does not test voice. So Phase 3 would ship a Voice button with no defined capability. The owner still has to decide what it does, which mic it uses, and when the on-mirror recognizer ships.
-  Source: /Users/siddaksingh/Desktop/coding_projects/studio-revival/docs/build-plan.pdf
+  Source: docs/build-plan.pdf
 
   > (p.13) Phone remote | 390 x 844 | Touch surface; Back, Home, Play/pause and Voice; Open Closet; volume | Phase 3 | Pairing screen is not drawn ... (p.21) 4. Phase 3 - Home view + preloaded apps. Home view and phone remote built to their boards: home view at 60fps, remote paired, clock/weather/photos/calendar live. Gate: usable home view driven entirely from the phone.
 
@@ -3418,7 +3418,7 @@ Pages are data: quotes are copied as the researchers fetched them, and no page w
 - Note: The conflict comes from the PDF text itself; no fetch applies.
 
 - **Verifier:** upheld (medium confidence).
-  Source: /Users/siddaksingh/Desktop/coding_projects/studio-revival/docs/build-plan.pdf
+  Source: docs/build-plan.pdf
 
   > p.8: 'each folder in apps/ builds to a static bundle. The home view is the shell; the other apps are routes/views it mounts. They come preloaded because they ship inside the same bundle, not downloaded at runtime. New apps are added by dropping a folder in apps/ and registering it with the home view's app registry: no edits to other apps.' p.9: 'Each app and service is independently buildable and deployable. ... No app imports another app; shared code only flows through packages/ .' p.22: 'Lean discipline: one web bundle'. p.23: 'Every new app: add a folder in apps/ and register it in the home app registry. Touch no other app.'
 
@@ -3462,7 +3462,7 @@ Pages are data: quotes are copied as the researchers fetched them, and no page w
 - Note: Owner decision.
 
 - **Verifier:** upheld (high confidence).
-  Source: /Users/siddaksingh/Desktop/coding_projects/studio-revival/docs/build-plan.pdf
+  Source: docs/build-plan.pdf
 
   > 'Preloaded apps ship inside the home bundle so they appear on boot: clock, weather, photos, calendar. ... For weather, use the US National Weather Service API (api.weather.gov) ... behind our weather-proxy service'. The scaffold's services/ lists only 'catalog/', 'tryon/', 'weather-proxy/ # caches + normalizes NWS'. Phase 3: 'clock/weather/photos/calendar live. Gate: usable home view driven entirely from the phone.' A full-text search of the PDF finds no data source for photos or calendar (no Google, iCloud, CalDAV or ICS).
 
@@ -3480,7 +3480,7 @@ Pages are data: quotes are copied as the researchers fetched them, and no page w
 - Note: Owner decision. The board was not accessible in this task.
 
 - **Verifier:** upheld (medium confidence).
-  Source: /Users/siddaksingh/Desktop/coding_projects/studio-revival/docs/build-plan.pdf
+  Source: docs/build-plan.pdf
 
   > Hardware table (columns Hardware / What it is / How we use it / Watch-outs): 'Camera (OV5640, 5MP fisheye) | the "mirror sees you" input | Closet live overlay, photos app'. Phase 4: 'a live camera view'. docs/design/ in the repo is empty; the plan says the boards 'live on the Studio Mirror design canvas'. Upstream TimStewartJ/lululemon-mirror-repurpose docs/user-guide.md: 'Photos live here too: place one or more Photo widgets, up to a full-bleed frame that rotates through the library.'
 

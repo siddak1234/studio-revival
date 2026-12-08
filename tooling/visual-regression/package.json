@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Visual regression at 1080x1920 (plan p. 21) in a Gecko 143 build (decision 19, docs/plan/README.md).",
+  "description": "Visual regression (plan p. 21) in a Gecko 143 build (decision 19, docs/plan/README.md): the glass's screens at 1080x1920, and the phone remote at its board's 390x844 (FUP1-20, docs/research/findings.md).",
   "scripts": {
     "test:visual": "playwright test",
     "update": "playwright test --update-snapshots",

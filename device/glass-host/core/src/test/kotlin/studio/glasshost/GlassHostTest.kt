@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import studio.glasshost.contract.CapabilityMessage
 import studio.glasshost.contract.ControlMessage
+import studio.glasshost.dev.DEV_PAIRING_TOKEN
+import studio.glasshost.dev.fakePorts
 
 /**
  * GlassHost with no transport: what it does with the messages and closes a transport hands it, in

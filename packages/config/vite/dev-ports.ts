@@ -7,4 +7,11 @@ export const devPorts = {
   home: 5173,
   /** tooling/preview: the harness, the mock host and the mock services. */
   preview: 5174,
+  /**
+   * device/glass-host: its core run on this Mac as a dev host, in place of the mock host
+   * (`:core:runDevHost`), serving the Capability API at /ui on 127.0.0.1.
+   */
+  glassHostUi: 5176,
+  /** The same dev host's Control protocol, at /remote on 127.0.0.1. */
+  glassHostRemote: 5177,
 } as const

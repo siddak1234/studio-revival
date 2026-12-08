@@ -55,6 +55,28 @@ jobs:
       - run: pnpm --filter @studio/preview exec playwright install --with-deps firefox-beta
       - run: pnpm test:e2e
 
+  # The same end-to-end scenarios, with glass-host's Kotlin core run as the host in place of the
+  # mock host: the UI cannot tell the two apart (decision 12; plan p. 6). Gradle builds and runs it.
+  end-to-end-glass-host:
+    name: the shell against glass-host's core (test:e2e:glass-host)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: pnpm --filter @studio/preview exec playwright install --with-deps firefox-beta
+      - run: pnpm test:e2e:glass-host
+
   glass-host:
     name: glass-host core (Gradle)
     runs-on: ubuntu-24.04

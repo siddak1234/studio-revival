@@ -14,6 +14,9 @@ import Shell from './Shell.tsx'
  */
 const bridge = new URLSearchParams(location.search).get('bridge')
 
+/** An app to open at start, by id: `?open=closet` is how the Closet visual test opens Closet. */
+const initialApp = new URLSearchParams(location.search).get('open')
+
 const container = document.getElementById('root')
 if (!container) throw new Error('index.html has no #root element')
 const root = createRoot(container)
@@ -21,7 +24,11 @@ const root = createRoot(container)
 function render(client: CapabilityClient | null) {
   root.render(
     <StrictMode>
-      <Shell apps={apps} onInput={client ? (listener) => client.onControl(listener) : undefined} />
+      <Shell
+        apps={apps}
+        onInput={client ? (listener) => client.onControl(listener) : undefined}
+        initialApp={initialApp}
+      />
     </StrictMode>,
   )
 }

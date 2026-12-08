@@ -2,7 +2,7 @@
 
 "Native Android HOME app: bundles the engine, owns the Capability API, sets default HOME" (plan p. 10). Track B, built in [Phase 2](../../docs/plan/phase-2-glass-host.md).
 
-What is here is the part that needs neither the Mirror nor an engine: the **engine-independent core**, a Kotlin JVM library. It is the one local WebSocket server of [decision 12](../../docs/plan/README.md#decisions-for-the-owner), serving the Capability API at `/ui` on 127.0.0.1 and the Control protocol at `/remote` on the LAN, with every message typed by Kotlin generated from [`packages/bridge/contracts/glass.schema.json`](../../packages/bridge/contracts/glass.schema.json). It behaves as [`tooling/preview/mock/host.ts`](../../tooling/preview/mock/host.ts), the mock the UI is built against.
+What is here is the part that needs neither the Mirror nor an engine: the **engine-independent core**, a Kotlin JVM library. It is the one local WebSocket server of [decision 12](../../docs/plan/README.md#decisions-for-the-owner), serving the Capability API at `/ui` on 127.0.0.1 and the Control protocol at `/remote` on the LAN, with every message typed by Kotlin generated from [`packages/bridge/contracts/glass.schema.json`](../../packages/bridge/contracts/glass.schema.json). It behaves as [`tooling/preview/mock/host.ts`](../../tooling/preview/mock/host.ts), the mock the UI is built against. It also runs on the Mac as a [dev host](#the-dev-host), in place of the mock, and the UI's end-to-end scenarios pass against it as they do against the mock.
 
 Not here yet, because each waits for the Mirror or an open decision: the Android module, the bundled engine ([decision 1](../../docs/plan/README.md#decisions-for-the-owner), open), the Android code behind each capability, the owner-signed APK and setting the default HOME.
 
@@ -17,6 +17,24 @@ cd device/glass-host
 
 After changing `glass.schema.json`, regenerate the Kotlin types from the repository root with `pnpm --filter @studio/bridge gen:kotlin`. `pnpm test` fails while they are out of date (`packages/bridge/test/gen-kotlin.test.ts`), as it does for the TypeScript types.
 
+## The dev host
+
+The core, run on the Mac in place of the preview's mock host, to show that the UI cannot tell the two apart ([decision 12](../../docs/plan/README.md#decisions-for-the-owner); "Swap GeckoView for an updated WebView, or the whole host, and the UI is unaffected", plan p. 6). It is `GlassServer` serving `GlassHost` with:
+
+- the fake device ports the conformance tests use, which answer as the mock host's device does: camera and mic available, at `prompt` until requested, then `granted`; the display 1080x1920 portrait, its density null; storage kept in memory, per app; the speaker at 0.5 until set;
+- the repository's app manifests, `apps/<name>/app.manifest.json`, read as the mock reads them: again at each hello, keeping the list last read when a read fails;
+- the mock's pairing token, `dev` (`tooling/preview/shared.ts`);
+- `/ui` and `/remote`, both on 127.0.0.1, at the ports `glassHostUi` and `glassHostRemote` of [`packages/config/vite/dev-ports.ts`](../../packages/config/vite/dev-ports.ts), 5176 and 5177.
+
+`pnpm test:e2e:glass-host`, from the repository root, starts `pnpm dev` and the dev host and runs `pnpm test:e2e`'s scenarios against the dev host in Playwright's Firefox 143 beta; each test also checks that the glass and the dev remote joined the dev host, not the mock, which `pnpm dev` still serves. It needs JDK 17 and that Firefox build ([README.md](../../README.md#run-it-on-a-mac)). To run the dev host by hand, with `pnpm dev` running:
+
+```sh
+cd device/glass-host
+./gradlew :core:runDevHost --args="--ui-port 5176 --remote-port 5177"
+```
+
+then open <http://localhost:5174/?ui=ws://127.0.0.1:5176/ui&remote=ws://127.0.0.1:5177/remote>: the preview harness points its glass and its dev remote at the host its query string names ([Phase 2](../../docs/plan/phase-2-glass-host.md#status)). The task adds `--apps` with the repository's `apps` folder. Java-WebSocket logs through `slf4j-api` and the dev host adds no logger, so three SLF4J warnings at start are expected.
+
 ## Layout
 
 | Path | What |
@@ -26,7 +44,8 @@ After changing `glass.schema.json`, regenerate the Kotlin types from the reposit
 | `core/src/main/kotlin/studio/glasshost/GlassServer.kt` | The WebSocket server that carries it |
 | `core/src/main/kotlin/studio/glasshost/JsonText.kt` | Reads message text exactly as `JSON.parse` does, and writes it with each unpaired surrogate escaped, as `JSON.stringify` does |
 | `core/src/main/kotlin/studio/glasshost/Ports.kt` | The device-facing interfaces |
-| `core/src/test/kotlin/studio/glasshost/` | The conformance tests, with in-memory fakes of the device |
+| `core/src/devHost/kotlin/studio/glasshost/dev/` | The [dev host](#the-dev-host), not part of `main`: `DevHost.kt`, its `main`, which `./gradlew :core:runDevHost` runs; `RepositoryManifests.kt`, the app manifests read as the mock reads them; `FakePorts.kt`, the device as the mock keeps it, in memory, which the tests use too |
+| `core/src/test/kotlin/studio/glasshost/` | The conformance tests, run against the fake device ports, and `DevHostTest`, the dev host's |
 
 ## Behaviour
 
@@ -55,7 +74,8 @@ The plan: "The Capability API, Control protocol, and service specs each get conf
 
 - **Against the schema.** A JVM JSON Schema 2020-12 validator (networknt, with ECMA-262 regular expressions as JSON Schema specifies) checks every message the server sends in the tests, and every message a test sends is checked to be accepted by glass-host exactly when the validator allows it. `ContractTest` holds the generated types to the same rule on the tables of `packages/bridge/test/contract.test.ts`, on over 1,000 mutations of a valid message of every kind and on the schema's edge values, and checks that every message reads and writes back unchanged; it holds each scalar definition's own checker, such as `RequestId`, to the same rule.
 - **Against the mock's scenarios.** `MockHostScenariosTest` runs each scenario of `tooling/preview/test/mock-host.test.ts`, and those of `tooling/preview/test/plugin.test.ts` the server shares with the mock's transport, against the server over real WebSockets on port 0, with the JDK's own WebSocket client. `GlassServerTest` covers what the server adds: where it listens, how it reads sockets, its message limits, and what it does when a port fails or a listener stops; `RawSocket` writes the frames the JDK client cannot. `GlassHostTest` hands the host messages in orders a real socket produces only by chance.
-- **Against Android 6.** `AndroidApiLevelTest` checks every class the core compiles to against Android API 23 plus the methods Android's D8 compiler backports, so a call Android 6 lacks fails here and not on the Mirror.
+- **Against Android 6.** `AndroidApiLevelTest` checks every class the core compiles to against Android API 23 plus the methods Android's D8 compiler backports, so a call Android 6 lacks fails here and not on the Mirror. The dev host's classes are not among them: they run only on the Mac.
+- **Against the UI.** `pnpm test:e2e:glass-host` runs the UI's end-to-end scenarios (`tooling/preview/e2e`: `pnpm dev` runs the shell, inputs that arrive together, app boundaries) in Firefox 143 beta against the [dev host](#the-dev-host), so that `GlassServer` is held to a browser's WebSocket client as well as the JDK's: the home view and Closet, driven by the dev remote through the core. `DevHostTest` covers the dev host itself: its answers to all 11 operations, its reading of the manifests, its pairing token, its addresses and its arguments.
 
 ## Dependencies
 
@@ -99,6 +119,11 @@ Made where neither the plan, a board, an owner decision nor a contract settles t
 14. **A close is final.** Java-WebSocket may report a socket's close on another thread than its messages, so the close can reach the host while a message that came before it is still being read. The host ignores a message handed over after the close (`Session`), so a closed socket is never registered for events, and that message is dropped, as is any message Java-WebSocket has not yet decoded when a socket closes without the closing handshake.
 15. **Nothing acts once a socket is closing.** A second hello, or a refused first one, ends its session: from then on the session acts on nothing it is handed, as the mock's sessions do (`GlassHostTest`). The server also drops every frame that arrives once a socket is closing, whoever closed it (its session, the server's own 1003 or 1011, or the library for a bad frame), as the mock's transport does (`GlassServerTest`).
 16. **`start()` binds both listeners or neither.** If either cannot listen, for example because `/remote`'s LAN address is not up yet at boot, `start()` stops the other and throws, so the Capability API on 127.0.0.1 does not start without the remote's listener. Starting them separately, and when to try again, is left to the Android module (Phase 2); a `GlassServer` starts once, so trying again means building a new one. It binds `/ui` and starts `/remote` only once `/ui` listens, so a client that finds `/remote` listening finds `/ui` listening too. Both reuse their address: the sockets a stop closes linger in TIME_WAIT on the server's ports for up to a minute, and without reuse a new server could not bind them until then.
+17. **The dev host is a source set of `core`, run by a Gradle task.** Its code is in `core/src/devHost`, a source set of its own beside `main` and `test`, so that `main`, the code the Android module will build on, holds none of it; the API-level test checks only `main`. A source set rather than a second module: it needs no second Kotlin module to set up, and the tests use its fake ports (choice 18). It sees `main`'s internals, as the tests do, to read manifests with `JsonText` (choice 19). `runDevHost` is a `JavaExec` task, so the dev host runs on the JDK 17 toolchain. Playwright ends a web server by killing its process group, which Gradle's build process is not in; Gradle then cancels the task, and the dev host stops (checked on 2026-12-08: after each end-to-end run, nothing listened on its ports and no Gradle or dev host process was left).
+18. **One set of fake ports.** The in-memory ports the conformance tests used moved, unchanged, out of the tests' `Fakes.kt` into `FakePorts.kt` in the dev host's source set, with the mock's pairing token, and the tests use them from there: "If a value or component appears twice, it moves into a package" (p. 9). So the tests that hold the core to the mock host's scenarios hold the dev host's device to them too. For the same reason `MockHostScenariosTest` and `DevHostTest` share one helper that runs all 11 operations (`checkAllOperations`), and `DevHostTest` uses `GlassServerTest`'s loopback helpers, whose companion is no longer private. `Fakes.kt` keeps the tests' own helpers; its `repositoryManifests()` now reads the repository's manifests with the dev host's `readManifests`, so the tests read them as the dev host does (choice 19): absent or null capabilities read as none, links to folders are skipped, and `JSON.parse`'s rules apply.
+19. **Manifests, read as the mock reads them, with two differences.** The dev host reads `apps/<name>/app.manifest.json` for each folder of `apps`, not for links to folders, as the shell's registry finds them; again at each hello; with `JSON.parse`'s rules; and keeps the list last read when a read fails, logging why. It differs from the mock in two ways. It reads the manifests once at start and stops if it cannot or finds none, where the mock starts from an empty list: no app lists a capability yet, so the shell runs the same with no manifests, and a wrong folder would go unnoticed. And a manifest without a string `id`, or whose `capabilities` is neither a list nor absent or null, fails the read, which the mock does not check; only a manifest `app-manifest.schema.json` rejects, which its test fails, can show this.
+20. **Ports from `devPorts`, given by the caller.** The dev host has no port of its own: `--ui-port` and `--remote-port` are required, and the end-to-end config passes `devPorts.glassHostUi` and `devPorts.glassHostRemote`, so each number is set once, in `packages/config/vite/dev-ports.ts`; this README and the Phase 2 section quote them. 5176 and 5177 are the first free ports after the remote's dev server's 5175. Both listeners are on 127.0.0.1, so the dev host serves only this Mac, as the mock does. A listener that stops is logged, and the other keeps serving (choice 12).
+21. **No origin check in the dev host.** Like glass-host (see Left open), the dev host checks no Origin or Host header, where the mock accepts only pages on this Mac. So while it runs, a page from another site open in a browser on this Mac could join it, say hello as any app, and pair as a remote with the token `dev`. It listens only on 127.0.0.1 and only while started, and its storage holds only what is written to it while it runs. Adding the check is part of the open question below.
 
 ## Left open
 

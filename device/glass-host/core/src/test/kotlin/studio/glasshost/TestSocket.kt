@@ -3,12 +3,15 @@ package studio.glasshost
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
 import studio.glasshost.contract.CapabilityMessage
 import studio.glasshost.contract.ControlMessage
+import studio.glasshost.dev.DEV_PAIRING_TOKEN
+import studio.glasshost.dev.fakePorts
 import java.io.IOException
 import java.net.InetAddress
 import java.net.URI
@@ -234,4 +237,47 @@ fun failureCode(id: String, message: JsonObject): String {
     assertEquals(setOf("kind", "id", "ok", "error"), message.keys, "not a failure: $message")
     assertEquals(json("""{"kind":"response","id":"$id","ok":false}"""), JsonObject(message - "error"))
     return (message.getValue("error") as JsonObject).getValue("code").toString().trim('"')
+}
+
+/**
+ * Sends the contract's 11 operations on [this] socket, which said hello as [app], an app whose
+ * manifest lists every capability, in the order of mock-host.test.ts's scenario, and checks each
+ * answer, and the events among them, against what the mock host answers with its device as it starts.
+ */
+fun TestSocket.checkAllOperations(app: String) {
+    val prompt = """{"available":true,"permission":"prompt"}"""
+    val granted = """{"available":true,"permission":"granted"}"""
+    // Each operation, its arguments and its result, in the mock scenario's order.
+    val calls = listOf(
+        Triple("camera.status", null, prompt),
+        Triple("camera.request", null, granted),
+        Triple("mic.status", null, prompt),
+        Triple("mic.request", null, granted),
+        Triple("mic.status", null, granted),
+        Triple("display.info", null, MockHostScenariosTest.DISPLAY),
+        Triple("display.keepAwake", """{"on":true}""", """{"on":true}"""),
+        Triple("storage.set", """{"key":"k","value":"v"}""", "{}"),
+        Triple("storage.get", """{"key":"k"}""", """{"value":"v"}"""),
+        Triple("storage.remove", """{"key":"k"}""", "{}"),
+        Triple("speaker.getVolume", null, """{"level":0.5}"""),
+        Triple("speaker.setVolume", """{"level":0.2}""", """{"level":0.2}"""),
+    )
+    val events = ArrayList<JsonObject>()
+    for ((i, call) in calls.withIndex()) {
+        val (operation, args, result) = call
+        val (capability, op) = operation.split(".")
+        val id = "${i + 1}"
+        send(request(id, app, capability, op, args))
+        // TestSocket checks every message against the schema as it arrives.
+        var answer = next()
+        while (answer["kind"] == JsonPrimitive("event")) {
+            events.add(answer)
+            answer = next()
+        }
+        assertEquals(success(id, capability, op, result), answer, operation)
+    }
+    assertEquals(
+        listOf(event("camera", granted), event("mic", granted), event("speaker", """{"level":0.2}""")),
+        events,
+    )
 }
