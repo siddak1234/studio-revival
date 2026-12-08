@@ -1,0 +1,25 @@
+{
+  "name": "@studio/config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared tsconfig, lint and formatting, and the build-time app registry (plan p. 7).",
+  "exports": {
+    "./tsconfig.base.json": "./tsconfig.base.json",
+    "./app-registry": "./vite/app-registry.ts",
+    "./app-manifest": "./vite/app-manifest.ts",
+    "./dev-ports": "./vite/dev-ports.ts",
+    "./app-manifest.schema.json": "./app-manifest.schema.json"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "ajv": "8.20.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}

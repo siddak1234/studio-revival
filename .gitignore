@@ -1,1 +1,24 @@
 .DS_Store
+
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+
+# Test output (baselines are kept: tooling/visual-regression/tests/*-snapshots/)
+coverage/
+test-results/
+playwright-report/
+
+# Phase 1 (device/provisioning): the upstream clone is run, never copied (no license), and the
+# raw read-outs hold the unit's serial. The redacted reports in readouts/ are committed.
+device/provisioning/upstream/
+device/provisioning/readouts/raw/
+
+# Python (services/*): virtualenvs and caches
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

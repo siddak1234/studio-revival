@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Studio Mirror preview</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: #1a1a1a;
+        color: #eee;
+        font: 14px/1.4 system-ui, sans-serif;
+      }
+      body {
+        display: flex;
+      }
+      #stage {
+        position: relative;
+        flex: 1;
+        overflow: hidden;
+      }
+      /* No touch on the glass (plan p. 13), so the preview takes no pointer input either.
+         src/main.ts sets the frame's size from the design tokens (the panel's 1080x1920). */
+      #glass {
+        position: absolute;
+        top: 0;
+        left: 50%;
+        border: 0;
+        transform-origin: top center;
+        pointer-events: none;
+        background: #000;
+      }
+      aside {
+        width: 240px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        border-left: 1px solid #333;
+      }
+      #buttons {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+      #buttons button {
+        padding: 8px 4px;
+        border: 1px solid #444;
+        border-radius: 6px;
+        background: #262626;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      #status {
+        color: #f87171;
+      }
+      #status[data-connected='true'] {
+        color: #4ade80;
+      }
+      .note {
+        color: #999;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage"><iframe id="glass" title="Studio Mirror glass, 1080x1920" tabindex="-1"></iframe></div>
+    <aside>
+      <strong>Dev remote</strong>
+      <span>Remote: <span id="status">Connecting</span></span>
+      <div id="buttons"></div>
+      <p class="note">Keys: arrows, Enter, Esc, H, P, V, C, - and =. This panel stands in for the phone remote (Phase 3).</p>
+      <p class="note">Mock host: /ui and /remote. Mock services: /api/&lt;service&gt;/.</p>
+      <span class="note" id="scale"></span>
+    </aside>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

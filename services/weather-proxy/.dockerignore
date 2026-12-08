@@ -1,0 +1,9 @@
+# The Dockerfile copies only pyproject.toml, uv.lock and the service's package; this keeps the
+# rest out of the build context.
+.venv
+**/__pycache__
+.mypy_cache
+.pytest_cache
+.ruff_cache
+node_modules
+tests

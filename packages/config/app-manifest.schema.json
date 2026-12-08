@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://studio-revival.local/app-manifest.schema.json",
+  "title": "AppManifest",
+  "description": "Each folder in apps/ carries one app.manifest.json, and each app other than the shell has a src/index.tsx that default-exports its root component. The home view's registry is generated from these at build time, so adding an app touches no other app; pnpm records the new folder in the root lockfile (decision 14, docs/plan/README.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "label", "capabilities"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "maxLength": 64,
+      "description": "The app's id, as its hello and requests carry it; the same rule as AppId in glass.schema.json."
+    },
+    "label": { "type": "string", "minLength": 1 },
+    "shell": {
+      "type": "boolean",
+      "description": "True only for the home view, which mounts the other apps."
+    },
+    "capabilities": {
+      "type": "array",
+      "description": "Capability API areas this app may use. The host refuses any other (plan p. 11: the Capability API gates every access). The names are glass.schema.json's; a test in packages/bridge keeps them the same.",
+      "items": { "enum": ["camera", "mic", "display", "storage", "speaker"] },
+      "uniqueItems": true
+    }
+  }
+}

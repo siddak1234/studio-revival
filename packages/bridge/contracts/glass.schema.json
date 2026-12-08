@@ -1,0 +1,650 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "glass.schema.json",
+  "title": "GlassContracts",
+  "description": "The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. Framing: every message is one JSON object in one UTF-8 text frame; the host closes a socket that sends a binary frame with code 1003, and the clients close a socket that sends them one. A message is at most 1,048,576 bytes on /ui and 4,096 bytes on /remote; the host closes a socket that sends a larger one with code 1009. The host gives the page the /ui address in its ?bridge= query parameter: ws://127.0.0.1:<port>/ui on the glass (Phase 0 choice). This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.",
+  "$defs": {
+    "AppId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64 },
+    "RequestId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "PairingToken": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "ErrorMessage": {
+      "description": "Human-readable, for logs; a host shortens a longer one.",
+      "type": "string",
+      "maxLength": 1024
+    },
+    "Level": { "type": "number", "minimum": 0, "maximum": 1 },
+
+    "Welcome": {
+      "title": "Welcome",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "version"],
+      "properties": { "kind": { "const": "welcome" }, "version": { "const": 1 } }
+    },
+
+    "PermissionStatus": {
+      "title": "PermissionStatus",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["available", "permission"],
+      "properties": {
+        "available": { "type": "boolean" },
+        "permission": { "enum": ["granted", "denied", "prompt"] }
+      }
+    },
+    "DisplayInfo": {
+      "title": "DisplayInfo",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height", "density", "orientation"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "density": {
+          "description": "The panel's density in dots per inch, as Android reports it for the display; null until it is read off the unit (Phase 1).",
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0
+        },
+        "orientation": { "enum": ["portrait", "landscape"] }
+      }
+    },
+    "KeepAwake": {
+      "title": "KeepAwake",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on"],
+      "properties": { "on": { "type": "boolean" } }
+    },
+    "StorageValue": {
+      "title": "StorageValue",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value"],
+      "properties": { "value": { "type": ["string", "null"], "maxLength": 65536 } }
+    },
+    "Volume": {
+      "title": "Volume",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level"],
+      "properties": { "level": { "$ref": "#/$defs/Level" } }
+    },
+    "Empty": {
+      "title": "Empty",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "StorageKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+
+    "CapabilityHello": {
+      "title": "CapabilityHello",
+      "description": "The first message on a socket. It names the one app that socket speaks for; the page says which app it is, and with one web bundle (decision 14) the host cannot check that claim. The host answers welcome, or CapabilityDenied when it cannot accept the hello, and closes a socket that says hello again, whatever that hello holds.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "protocol", "version", "app"],
+      "properties": {
+        "kind": { "const": "hello" },
+        "protocol": { "const": "capability" },
+        "version": { "const": 1 },
+        "app": { "$ref": "#/$defs/AppId" }
+      }
+    },
+    "CapabilityDenied": {
+      "title": "CapabilityDenied",
+      "description": "The host's answer to a first hello it cannot accept; the host then closes the socket. version: the hello is for this protocol but names another version number. invalid: any other hello that does not match CapabilityHello, for example another protocol, no version, or a malformed app id. A second hello, whatever it holds, gets no answer: the host closes the socket.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "reason"],
+      "properties": {
+        "kind": { "const": "denied" },
+        "reason": { "enum": ["version", "invalid"] }
+      }
+    },
+    "CapabilityRequest": {
+      "title": "CapabilityRequest",
+      "description": "One variant per capability operation. Camera and mic frames never cross this bridge: the engine captures them itself, and this API carries permission and state only (FUP1-03).",
+      "oneOf": [
+        { "$ref": "#/$defs/CameraStatusRequest" },
+        { "$ref": "#/$defs/CameraRequestRequest" },
+        { "$ref": "#/$defs/MicStatusRequest" },
+        { "$ref": "#/$defs/MicRequestRequest" },
+        { "$ref": "#/$defs/DisplayInfoRequest" },
+        { "$ref": "#/$defs/DisplayKeepAwakeRequest" },
+        { "$ref": "#/$defs/StorageGetRequest" },
+        { "$ref": "#/$defs/StorageSetRequest" },
+        { "$ref": "#/$defs/StorageRemoveRequest" },
+        { "$ref": "#/$defs/SpeakerGetVolumeRequest" },
+        { "$ref": "#/$defs/SpeakerSetVolumeRequest" }
+      ]
+    },
+    "CameraStatusRequest": {
+      "title": "CameraStatusRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "camera" },
+        "op": { "const": "status" }
+      }
+    },
+    "CameraRequestRequest": {
+      "title": "CameraRequestRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "camera" },
+        "op": { "const": "request" }
+      }
+    },
+    "MicStatusRequest": {
+      "title": "MicStatusRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "mic" },
+        "op": { "const": "status" }
+      }
+    },
+    "MicRequestRequest": {
+      "title": "MicRequestRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "mic" },
+        "op": { "const": "request" }
+      }
+    },
+    "DisplayInfoRequest": {
+      "title": "DisplayInfoRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "display" },
+        "op": { "const": "info" }
+      }
+    },
+    "DisplayKeepAwakeRequest": {
+      "title": "DisplayKeepAwakeRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op", "args"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "display" },
+        "op": { "const": "keepAwake" },
+        "args": { "$ref": "#/$defs/KeepAwake" }
+      }
+    },
+    "StorageGetRequest": {
+      "title": "StorageGetRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op", "args"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "storage" },
+        "op": { "const": "get" },
+        "args": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key"],
+          "properties": { "key": { "$ref": "#/$defs/StorageKey" } }
+        }
+      }
+    },
+    "StorageSetRequest": {
+      "title": "StorageSetRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op", "args"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "storage" },
+        "op": { "const": "set" },
+        "args": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key", "value"],
+          "properties": {
+            "key": { "$ref": "#/$defs/StorageKey" },
+            "value": { "type": "string", "maxLength": 65536 }
+          }
+        }
+      }
+    },
+    "StorageRemoveRequest": {
+      "title": "StorageRemoveRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op", "args"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "storage" },
+        "op": { "const": "remove" },
+        "args": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key"],
+          "properties": { "key": { "$ref": "#/$defs/StorageKey" } }
+        }
+      }
+    },
+    "SpeakerGetVolumeRequest": {
+      "title": "SpeakerGetVolumeRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "speaker" },
+        "op": { "const": "getVolume" }
+      }
+    },
+    "SpeakerSetVolumeRequest": {
+      "title": "SpeakerSetVolumeRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op", "args"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "speaker" },
+        "op": { "const": "setVolume" },
+        "args": { "$ref": "#/$defs/Volume" }
+      }
+    },
+    "CapabilityResponse": {
+      "title": "CapabilityResponse",
+      "oneOf": [{ "$ref": "#/$defs/CapabilitySuccess" }, { "$ref": "#/$defs/CapabilityFailure" }]
+    },
+    "CapabilitySuccess": {
+      "title": "CapabilitySuccess",
+      "description": "A successful answer echoes the capability and op it answers, so each result's shape is checked against its operation.",
+      "oneOf": [
+        { "$ref": "#/$defs/CameraStatusResponse" },
+        { "$ref": "#/$defs/CameraRequestResponse" },
+        { "$ref": "#/$defs/MicStatusResponse" },
+        { "$ref": "#/$defs/MicRequestResponse" },
+        { "$ref": "#/$defs/DisplayInfoResponse" },
+        { "$ref": "#/$defs/DisplayKeepAwakeResponse" },
+        { "$ref": "#/$defs/StorageGetResponse" },
+        { "$ref": "#/$defs/StorageSetResponse" },
+        { "$ref": "#/$defs/StorageRemoveResponse" },
+        { "$ref": "#/$defs/SpeakerGetVolumeResponse" },
+        { "$ref": "#/$defs/SpeakerSetVolumeResponse" }
+      ]
+    },
+    "CameraStatusResponse": {
+      "title": "CameraStatusResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "camera" },
+        "op": { "const": "status" },
+        "result": { "$ref": "#/$defs/PermissionStatus" }
+      }
+    },
+    "CameraRequestResponse": {
+      "title": "CameraRequestResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "camera" },
+        "op": { "const": "request" },
+        "result": { "$ref": "#/$defs/PermissionStatus" }
+      }
+    },
+    "MicStatusResponse": {
+      "title": "MicStatusResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "mic" },
+        "op": { "const": "status" },
+        "result": { "$ref": "#/$defs/PermissionStatus" }
+      }
+    },
+    "MicRequestResponse": {
+      "title": "MicRequestResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "mic" },
+        "op": { "const": "request" },
+        "result": { "$ref": "#/$defs/PermissionStatus" }
+      }
+    },
+    "DisplayInfoResponse": {
+      "title": "DisplayInfoResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "display" },
+        "op": { "const": "info" },
+        "result": { "$ref": "#/$defs/DisplayInfo" }
+      }
+    },
+    "DisplayKeepAwakeResponse": {
+      "title": "DisplayKeepAwakeResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "display" },
+        "op": { "const": "keepAwake" },
+        "result": { "$ref": "#/$defs/KeepAwake" }
+      }
+    },
+    "StorageGetResponse": {
+      "title": "StorageGetResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "storage" },
+        "op": { "const": "get" },
+        "result": { "$ref": "#/$defs/StorageValue" }
+      }
+    },
+    "StorageSetResponse": {
+      "title": "StorageSetResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "storage" },
+        "op": { "const": "set" },
+        "result": { "$ref": "#/$defs/Empty" }
+      }
+    },
+    "StorageRemoveResponse": {
+      "title": "StorageRemoveResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "storage" },
+        "op": { "const": "remove" },
+        "result": { "$ref": "#/$defs/Empty" }
+      }
+    },
+    "SpeakerGetVolumeResponse": {
+      "title": "SpeakerGetVolumeResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "speaker" },
+        "op": { "const": "getVolume" },
+        "result": { "$ref": "#/$defs/Volume" }
+      }
+    },
+    "SpeakerSetVolumeResponse": {
+      "title": "SpeakerSetVolumeResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "speaker" },
+        "op": { "const": "setVolume" },
+        "result": { "$ref": "#/$defs/Volume" }
+      }
+    },
+    "CapabilityFailure": {
+      "title": "CapabilityFailure",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "error"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": false },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": {
+              "description": "denied: the socket has not said hello, the request names another app than its hello, or that app's manifest does not list the capability (the Capability API gates every access, plan p. 11). unsupported: this host or unit cannot perform the operation. invalid: the request does not match this schema. unavailable: the capability cannot be used now; the client also raises it for a call the connection's end cut off. internal: the host failed while handling the request; the client also raises it for an answer that does not match its request.",
+              "enum": ["denied", "unsupported", "invalid", "unavailable", "internal"]
+            },
+            "message": { "$ref": "#/$defs/ErrorMessage" }
+          }
+        }
+      }
+    },
+    "CapabilityEvent": {
+      "title": "CapabilityEvent",
+      "description": "Host to UI. An event about a capability goes only to sockets whose app's manifest lists that capability; control events go to every UI socket.",
+      "oneOf": [
+        { "$ref": "#/$defs/ControlEvent" },
+        { "$ref": "#/$defs/CameraEvent" },
+        { "$ref": "#/$defs/MicEvent" },
+        { "$ref": "#/$defs/DisplayEvent" },
+        { "$ref": "#/$defs/SpeakerEvent" }
+      ]
+    },
+    "ControlEvent": {
+      "title": "ControlEvent",
+      "description": "A paired phone remote's input, relayed by the host to the UI.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "topic", "data"],
+      "properties": {
+        "kind": { "const": "event" },
+        "topic": { "const": "control" },
+        "data": { "$ref": "#/$defs/Input" }
+      }
+    },
+    "CameraEvent": {
+      "title": "CameraEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "topic", "data"],
+      "properties": {
+        "kind": { "const": "event" },
+        "topic": { "const": "camera" },
+        "data": { "$ref": "#/$defs/PermissionStatus" }
+      }
+    },
+    "MicEvent": {
+      "title": "MicEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "topic", "data"],
+      "properties": {
+        "kind": { "const": "event" },
+        "topic": { "const": "mic" },
+        "data": { "$ref": "#/$defs/PermissionStatus" }
+      }
+    },
+    "DisplayEvent": {
+      "title": "DisplayEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "topic", "data"],
+      "properties": {
+        "kind": { "const": "event" },
+        "topic": { "const": "display" },
+        "data": { "$ref": "#/$defs/DisplayInfo" }
+      }
+    },
+    "SpeakerEvent": {
+      "title": "SpeakerEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "topic", "data"],
+      "properties": {
+        "kind": { "const": "event" },
+        "topic": { "const": "speaker" },
+        "data": { "$ref": "#/$defs/Volume" }
+      }
+    },
+    "CapabilityMessage": {
+      "title": "CapabilityMessage",
+      "description": "Every message on the UI <-> host socket. The host ignores a message that matches none of these, except a first hello, which it answers with CapabilityDenied; a second hello, which closes the socket; and a request with a usable id, which it answers with the failure invalid.",
+      "oneOf": [
+        { "$ref": "#/$defs/CapabilityHello" },
+        { "$ref": "#/$defs/Welcome" },
+        { "$ref": "#/$defs/CapabilityDenied" },
+        { "$ref": "#/$defs/CapabilityRequest" },
+        { "$ref": "#/$defs/CapabilityResponse" },
+        { "$ref": "#/$defs/CapabilityEvent" }
+      ]
+    },
+
+    "Input": {
+      "title": "Input",
+      "description": "What the phone remote board can send (plan p. 13): the touch surface ('Swipe to move · tap to select' on the board), Back, Home, Play/pause, Voice, Open Closet and volume.",
+      "oneOf": [
+        {
+          "title": "KeyInput",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action"],
+          "properties": {
+            "action": {
+              "enum": [
+                "up",
+                "down",
+                "left",
+                "right",
+                "select",
+                "back",
+                "home",
+                "playPause",
+                "voice",
+                "volumeUp",
+                "volumeDown"
+              ]
+            }
+          }
+        },
+        {
+          "title": "OpenAppInput",
+          "description": "The remote board's one app button, Open Closet. The board names no other app, so no other id is allowed.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action", "app"],
+          "properties": {
+            "action": { "const": "openApp" },
+            "app": { "const": "closet" }
+          }
+        }
+      ]
+    },
+    "ControlHello": {
+      "title": "ControlHello",
+      "description": "First message from a remote. Pairing by scanning a QR code on the mirror is the plan's (p. 18); that the QR carries this token is this build's design (Phase 0 choice), and its format is set in Phase 3. The host answers welcome or ControlDenied, and closes a socket that says hello again, whatever that hello holds.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "protocol", "version", "pairingToken"],
+      "properties": {
+        "kind": { "const": "hello" },
+        "protocol": { "const": "control" },
+        "version": { "const": 1 },
+        "pairingToken": { "$ref": "#/$defs/PairingToken" }
+      }
+    },
+    "ControlInputMessage": {
+      "title": "ControlInputMessage",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "input"],
+      "properties": { "kind": { "const": "input" }, "input": { "$ref": "#/$defs/Input" } }
+    },
+    "ControlDenied": {
+      "title": "ControlDenied",
+      "description": "The host's refusal. To a first hello, after which the host closes the socket: version, the hello is for this protocol but names another version number; bad-token, the hello's only fault is its pairing token, which is missing, malformed or wrong; invalid, any other hello that does not match ControlHello, for example another protocol, no version, or a token with another fault beside it. To input: not-paired, the socket has had no welcome. After welcome the host sends the remote nothing: a second hello closes the socket.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "reason"],
+      "properties": {
+        "kind": { "const": "denied" },
+        "reason": { "enum": ["bad-token", "version", "invalid", "not-paired"] }
+      }
+    },
+    "ControlMessage": {
+      "title": "ControlMessage",
+      "description": "Every message on the remote <-> host socket (the plan's Control protocol, a typed WebSocket message set, p. 6). The host ignores a message that matches none of these, except a first hello, which it answers with ControlDenied, and a second hello, which closes the socket.",
+      "oneOf": [
+        { "$ref": "#/$defs/ControlHello" },
+        { "$ref": "#/$defs/ControlInputMessage" },
+        { "$ref": "#/$defs/Welcome" },
+        { "$ref": "#/$defs/ControlDenied" }
+      ]
+    }
+  }
+}

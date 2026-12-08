@@ -1,0 +1,5 @@
+{
+  "extends": "@studio/config/tsconfig.base.json",
+  "compilerOptions": { "types": ["node", "vite/client"] },
+  "include": ["src", "mock", "test", "e2e", "shared.ts", "vite.config.ts", "playwright.config.ts"]
+}

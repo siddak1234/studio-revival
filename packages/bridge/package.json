@@ -1,0 +1,27 @@
+{
+  "name": "@studio/bridge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Capability API and Control protocol: the contract (contracts/glass.schema.json) and typed clients (plan p. 7).",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contracts/glass.schema.json": "./contracts/glass.schema.json"
+  },
+  "scripts": {
+    "gen": "node scripts/gen-types.ts",
+    "gen:kotlin": "node scripts/gen-kotlin.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@studio/config": "workspace:*",
+    "@types/node": "24.19.4",
+    "@types/ws": "8.18.2",
+    "ajv": "8.20.0",
+    "json-schema-to-typescript": "16.0.0",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "ws": "8.23.1"
+  }
+}

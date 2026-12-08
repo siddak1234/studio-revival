@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Lay out in the phone's CSS px, the unit of the 390x844 Remote board. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Studio Mirror Remote</title>
+    <style>
+      /* The remote fills the phone's viewport (README.md, Choices). */
+      html,
+      body,
+      #root {
+        height: 100%;
+        margin: 0;
+        background: #000;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
