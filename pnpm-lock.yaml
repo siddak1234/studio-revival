@@ -228,6 +228,9 @@ importers:
       '@studio/bridge':
         specifier: workspace:*
         version: link:../../packages/bridge
+      '@studio/media':
+        specifier: workspace:*
+        version: link:../../packages/media
       '@studio/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -367,6 +370,12 @@ importers:
       '@studio/bridge':
         specifier: workspace:*
         version: link:../../packages/bridge
+      '@studio/data':
+        specifier: workspace:*
+        version: link:../../packages/data
+      '@studio/media':
+        specifier: workspace:*
+        version: link:../../packages/media
       '@studio/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -486,6 +495,31 @@ importers:
       '@types/node':
         specifier: 24.19.4
         version: 24.19.4
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.19.4)(vite@8.4.1(@types/node@24.19.4)(yaml@2.9.1))
+
+  packages/media:
+    dependencies:
+      '@studio/bridge':
+        specifier: workspace:*
+        version: link:../bridge
+    devDependencies:
+      '@studio/config':
+        specifier: workspace:*
+        version: link:../config
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -523,6 +557,9 @@ importers:
       '@studio/bridge':
         specifier: workspace:*
         version: link:../packages/bridge
+      '@studio/media':
+        specifier: workspace:*
+        version: link:../packages/media
       '@studio/ui':
         specifier: workspace:*
         version: link:../packages/ui
@@ -591,6 +628,9 @@ importers:
       '@studio/data':
         specifier: workspace:*
         version: link:../../packages/data
+      '@studio/media':
+        specifier: workspace:*
+        version: link:../../packages/media
       '@types/node':
         specifier: 24.19.4
         version: 24.19.4
@@ -618,6 +658,9 @@ importers:
       '@studio/data':
         specifier: workspace:*
         version: link:../../packages/data
+      '@studio/media':
+        specifier: workspace:*
+        version: link:../../packages/media
       '@types/node':
         specifier: 24.19.4
         version: 24.19.4

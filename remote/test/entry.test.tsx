@@ -3,7 +3,7 @@ import { isValidElement, type ReactNode, StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import indexHtml from '../index.html?raw'
 import type { RemoteProps } from '../src/Remote.tsx'
-import type { Render } from '../src/start.ts'
+import type { Mirror, Render } from '../src/start.ts'
 
 /** The declarations index.html's stylesheet gives each selector, comments left out. */
 function stylesheet(html: string): Map<string, Record<string, string>> {
@@ -83,20 +83,24 @@ describe('main.tsx', () => {
     expect(start).toHaveBeenCalledTimes(1)
     const [search, render] = start.mock.calls[0] ?? []
     expect(search).toBe('?mirror=ws%3A%2F%2Fm%2Fremote&token=abc')
-    const send = (_input: Input) => undefined
-    const setSetting = () => undefined
-    render?.(true, send, setSetting)
-    render?.(false, send, setSetting)
+    const mirror = (connected: boolean): Mirror => ({
+      connected,
+      send: (_input: Input) => undefined,
+      setSetting: () => undefined,
+      sendPhoto: () => Promise.reject(new Error('not here')),
+      onPhoto: () => () => undefined,
+    })
+    const on = mirror(true)
+    const off = mirror(false)
+    render?.(on)
+    render?.(off)
     const remotes = drawn.map((node) => {
-      // Each draw is <StrictMode><App connected send setSetting /></StrictMode>; App draws Remote.
+      // Each draw is <StrictMode><App mirror /></StrictMode>; App draws Remote.
       if (!isValidElement<{ children: ReactNode }>(node) || node.type !== StrictMode) return node
       const child = node.props.children
       return isValidElement<RemoteProps>(child) && child.type === App ? child.props : child
     })
-    expect(remotes).toEqual([
-      { connected: true, send, setSetting },
-      { connected: false, send, setSetting },
-    ])
+    expect(remotes).toEqual([{ mirror: on }, { mirror: off }])
   })
 
   it('stops with an error, and starts nothing, when the page has no #root', async () => {

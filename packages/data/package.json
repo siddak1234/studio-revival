@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./testing": "./testing.ts",
-    "./licenses": "./build/licenses.ts"
+    "./licenses": "./build/licenses.ts",
+    "./react": "./react.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
@@ -16,8 +17,13 @@
   "devDependencies": {
     "@studio/config": "workspace:*",
     "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "react": "19.3.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
+  },
+  "peerDependencies": {
+    "react": "19.3.1"
   },
   "dependencies": {
     "ical.js": "2.2.1"

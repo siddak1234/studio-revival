@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { SAMPLE_PHOTOS } from '@studio/media/testing'
 
 /**
  * The mirror's address and the pairing token, read by the remote from its own link
@@ -77,4 +78,73 @@ test('the sheet sends the calendar link pasted into it, and its removal', async 
     },
     { kind: 'setting', key: 'calendarLink', value: null },
   ])
+})
+
+test('the sheet sends the photos picked, each made ready on the phone, and says they are kept', async ({
+  page,
+}) => {
+  const received: Array<{ kind: string; start?: Record<string, unknown> }> = []
+  await page.routeWebSocket(link.mirror, (mirror) => {
+    mirror.onMessage((message) => {
+      const said = JSON.parse(String(message)) as { kind: string; upload?: string }
+      if (said.kind === 'hello') {
+        mirror.send(JSON.stringify({ kind: 'welcome', version: 1 }))
+        return
+      }
+      received.push(said)
+      if (said.kind === 'photoFinish') {
+        const photo = {
+          id: '1',
+          taken: '2026-12-08T17:41:00Z',
+          source: 'phone',
+          width: 1,
+          height: 1,
+        }
+        mirror.send(JSON.stringify({ kind: 'photoSaved', upload: said.upload, photo }))
+      }
+    })
+  })
+  await page.goto(`/?${new URLSearchParams(link)}`)
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Studio Mirror' }).click()
+  const sample = SAMPLE_PHOTOS[0]?.full
+  if (!sample) throw new Error('no sample photo')
+  await page
+    .getByLabel('Photos to upload')
+    .setInputFiles({ name: 'study.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(sample) })
+  await expect(page.getByText('The photo is on the mirror.')).toBeVisible()
+  const kinds = received.map((m) => m.kind)
+  expect(kinds[0]).toBe('photoBegin')
+  expect(kinds.at(-1)).toBe('photoFinish')
+  expect(kinds.slice(1, -1).every((kind) => kind === 'photoPut')).toBe(true)
+  // Made ready on the phone: the sample's 1080 by 1440 pixels, its thumbnail apart, and no EXIF
+  // date, so when the file was last changed.
+  expect(received[0]?.start).toMatchObject({ width: 1080, height: 1440, upload: 'u1' })
+})
+
+test('a photo the mirror sends opens on the phone, to save, and matches its baseline', async ({
+  page,
+}) => {
+  const sample = SAMPLE_PHOTOS[0]
+  if (!sample?.full) throw new Error('no sample photo')
+  const data = Buffer.from(sample.full).toString('base64')
+  let share = () => {}
+  await page.routeWebSocket(link.mirror, (mirror) => {
+    mirror.onMessage((message) => {
+      if ((JSON.parse(String(message)) as { kind?: unknown }).kind !== 'hello') return
+      mirror.send(JSON.stringify({ kind: 'welcome', version: 1 }))
+      share = () => mirror.send(JSON.stringify({ kind: 'photo', photo: sample.photo, data }))
+    })
+  })
+  await page.goto(`/?${new URLSearchParams(link)}`)
+  // A photo comes when Share is pressed on the mirror, after the remote has connected.
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible()
+  share()
+  const sheet = page.getByRole('region', { name: 'Photo from the mirror' })
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByRole('img', { name: 'Sent from the mirror' })).toBeVisible()
+  await page.waitForFunction(() => [...document.images].every((image) => image.complete))
+  await expect(page).toHaveScreenshot('remote-received.png')
+  await page.getByRole('button', { name: 'Done' }).click()
+  await expect(sheet).toBeHidden()
 })

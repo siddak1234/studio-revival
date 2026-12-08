@@ -1,1 +1,1 @@
-{ "id": "photos", "label": "Gallery", "capabilities": [] }
+{ "id": "photos", "label": "Gallery", "capabilities": ["photos"] }

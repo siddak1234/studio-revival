@@ -1,5 +1,6 @@
 package studio.glasshost
 
+import kotlin.io.encoding.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -244,7 +245,7 @@ fun failureCode(id: String, message: JsonObject): String {
 }
 
 /**
- * Sends the contract's 13 operations on [this] socket, which said hello as [app], an app whose
+ * Sends the contract's 19 operations on [this] socket, which said hello as [app], an app whose
  * manifest lists every capability, in the order of mock-host.test.ts's scenario, and checks each
  * answer, and the events among them, against what the mock host answers with its device as it starts:
  * with no calendar link set, so calendar.feed answers unavailable and nothing is fetched.
@@ -269,10 +270,10 @@ fun TestSocket.checkAllOperations(app: String) {
         Triple("settings.get", """{"key":"calendarLink"}""", """{"key":"calendarLink","value":null}"""),
     )
     val events = ArrayList<JsonObject>()
-    for ((i, call) in calls.withIndex()) {
-        val (operation, args, result) = call
+    var sent = 0
+    fun call(operation: String, args: String?, result: String) {
         val (capability, op) = operation.split(".")
-        val id = "${i + 1}"
+        val id = "${++sent}"
         send(request(id, app, capability, op, args))
         // TestSocket checks every message against the schema as it arrives.
         var answer = next()
@@ -282,11 +283,52 @@ fun TestSocket.checkAllOperations(app: String) {
         }
         assertEquals(success(id, capability, op, result), answer, operation)
     }
-    val feed = "${calls.size + 1}"
+    for ((operation, args, result) in calls) call(operation, args, result)
+    val feed = "${++sent}"
     send(request(feed, app, "calendar", "feed"))
     assertEquals(unavailable(feed, "no calendar link is set: add it on the phone remote"), next(), "calendar.feed")
+    // A photo, sent in pieces as CapabilityClient.photos.add sends it in the mock scenario, then read
+    // back and sent to no phone.
+    val full = jpeg(20_000, 1)
+    val thumbnail = jpeg(100, 2)
+    val piece = { part: String, offset: Int, bytes: ByteArray ->
+        """{"upload":"u1","part":"$part","offset":$offset,"data":"${Base64.encode(bytes)}"}"""
+    }
+    val photo = """{"id":"1","taken":"2026-12-08T17:41:00Z","source":"mirror","width":1080,"height":1440}"""
+    call("photos.list", null, """{"photos":[]}""")
+    call(
+        "photos.begin",
+        """{"upload":"u1","bytes":20000,"thumbnailBytes":100,"width":1080,"height":1440,"taken":"2026-12-08T17:41:00Z"}""",
+        "{}",
+    )
+    call("photos.put", piece("thumbnail", 0, thumbnail), "{}")
+    call("photos.put", piece("full", 0, full.copyOfRange(0, 12_288)), "{}")
+    call("photos.put", piece("full", 12_288, full.copyOfRange(12_288, 20_000)), "{}")
+    call("photos.finish", """{"upload":"u1"}""", photo)
+    call(
+        "photos.get",
+        """{"id":"1","part":"thumbnail"}""",
+        """{"id":"1","part":"thumbnail","data":"${Base64.encode(thumbnail)}"}""",
+    )
+    call("photos.send", """{"id":"1"}""", """{"phones":0}""")
     assertEquals(
-        listOf(event("camera", granted), event("mic", granted), event("speaker", """{"level":0.2}""")),
+        listOf(
+            event("camera", granted),
+            event("mic", granted),
+            event("speaker", """{"level":0.2}"""),
+            event("photos", photo),
+        ),
         events,
     )
 }
+
+/** When the mock scenarios' photos were taken. */
+const val TAKEN = "2026-12-08T17:41:00Z"
+
+/** [size] bytes of [fill] that start as a JPEG does, FF D8 FF, as the mock scenarios' photos do. */
+fun jpeg(size: Int, fill: Int): ByteArray =
+    ByteArray(size) { fill.toByte() }.also { bytes ->
+        bytes[0] = 0xFF.toByte()
+        bytes[1] = 0xD8.toByte()
+        bytes[2] = 0xFF.toByte()
+    }

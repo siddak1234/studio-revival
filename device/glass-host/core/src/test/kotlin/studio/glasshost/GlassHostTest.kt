@@ -171,12 +171,41 @@ class GlassHostTest {
     }
 
     @Test
+    fun `sends a photo to every paired phone but one whose socket has closed`() {
+        val phone = remote()
+        host.connectRemote(phone).deliver(Side.REMOTE, REMOTE_HELLO)
+        val gone = remote()
+        val goneSession = host.connectRemote(gone)
+        goneSession.deliver(Side.REMOTE, REMOTE_HELLO)
+        goneSession.close()
+        val album = ui()
+        val session = host.connectUi(album)
+        session.deliver(Side.UI, hello("album"))
+        val ask = { id: String, op: String, args: String ->
+            session.deliver(Side.UI, """{"kind":"request","id":"$id","app":"album","capability":"photos","op":"$op","args":$args}""")
+        }
+        // A photo of the smallest JPEG start, FF D8 FF, in both its parts.
+        ask("1", "begin", """{"upload":"u1","bytes":3,"thumbnailBytes":3,"width":1,"height":1,"taken":"$TAKEN"}""")
+        ask("2", "put", """{"upload":"u1","part":"full","offset":0,"data":"/9j/"}""")
+        ask("3", "put", """{"upload":"u1","part":"thumbnail","offset":0,"data":"/9j/"}""")
+        ask("4", "finish", """{"upload":"u1"}""")
+        ask("5", "send", """{"id":"1"}""")
+        val photo = """{"id":"1","taken":"$TAKEN","source":"mirror","width":1,"height":1}"""
+        assertEquals(
+            json("""{"kind":"response","id":"5","ok":true,"capability":"photos","op":"send","result":{"phones":1}}"""),
+            album.sent.last(),
+        )
+        assertEquals(json("""{"kind":"photo","photo":$photo,"data":"/9j/"}"""), phone.sent.last())
+        assertEquals(listOf(WELCOME), gone.sent)
+    }
+
+    @Test
     fun `answers nothing for a feed that arrives after its socket closed`() {
         var answer: ((Result<String>) -> Unit)? = null
         val later = GlassHost(
             AppManifests { TEST_MANIFESTS },
             PairingCheck { it == DEV_PAIRING_TOKEN },
-            fakePorts { _, _, done -> answer = done },
+            fakePorts(feed = FeedPort { _, _, done -> answer = done }),
         )
         val remote = later.connectRemote(remote())
         remote.deliver(Side.REMOTE, REMOTE_HELLO)

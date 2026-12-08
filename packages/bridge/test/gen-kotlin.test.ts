@@ -55,6 +55,12 @@ describe('gen-kotlin', () => {
       'JsonPrimitive("welcome") -> Welcome.fromJson(o, at)',
       'JsonPrimitive("denied") -> ControlDenied.fromJson(o, at)',
       'JsonPrimitive("setting") -> ControlSetting.fromJson(o, at)',
+      'JsonPrimitive("photoBegin") -> ControlPhotoBegin.fromJson(o, at)',
+      'JsonPrimitive("photoPut") -> ControlPhotoPut.fromJson(o, at)',
+      'JsonPrimitive("photoFinish") -> ControlPhotoFinish.fromJson(o, at)',
+      'JsonPrimitive("photoSaved") -> ControlPhotoSaved.fromJson(o, at)',
+      'JsonPrimitive("photoRefused") -> ControlPhotoRefused.fromJson(o, at)',
+      'JsonPrimitive("photo") -> ControlPhoto.fromJson(o, at)',
     ])
   })
 
@@ -136,6 +142,42 @@ describe('gen-kotlin', () => {
     expect(() => generateKotlin(alternation)).toThrow(/pattern/)
     const unanchored = schema({ A: objectWith({ type: 'string', pattern: '[a-z]+' }) })
     expect(() => generateKotlin(unanchored)).toThrow(/pattern/)
+  })
+
+  it('reads a bounded list of objects item by item, and checks its bound when one is made', () => {
+    const item = { ...objectWith({ type: 'string' }), title: 'Item' }
+    const list = { type: 'array', items: { $ref: '#/$defs/Item' }, maxItems: 3 }
+    const kotlin = generateKotlin(
+      schema({ Item: item, Box: { ...objectWith(list), title: 'Box' } }),
+    )
+    expect(declaration(kotlin, 'data class Box(')).toEqual(
+      expect.arrayContaining([
+        '    val a: List<Item>,',
+        '        checkItems(a, "/a", maxItems = 3)',
+        '        put("a", JsonArray(a.map { it.toJson() }))',
+        '                a = o.field(at, "a").listAt("$at/a", 3) { item, itemAt -> Item.fromJson(item, itemAt) },',
+      ]),
+    )
+  })
+
+  it('stops on a list with no bound, or of anything but objects defined once', () => {
+    const item = { ...objectWith({ type: 'string' }), title: 'Item' }
+    const unbounded = { type: 'array', items: { $ref: '#/$defs/Item' } }
+    expect(() => generateKotlin(schema({ Item: item, Box: objectWith(unbounded) }))).toThrow(
+      /maxItems/,
+    )
+    const strings = { type: 'array', items: { type: 'string' }, maxItems: 3 }
+    expect(() => generateKotlin(schema({ Box: objectWith(strings) }))).toThrow(/items/)
+  })
+
+  it("copies base64's and a timestamp's patterns, whose classes mean the same in both engines", () => {
+    const base64 = schema({ A: objectWith({ type: 'string', pattern: '^[A-Za-z0-9+/]*={0,2}$' }) })
+    // Kotlin's strings take $ as a template, so the generator writes it as \$.
+    expect(generateKotlin(base64)).toContain('Regex("^[A-Za-z0-9+/]*={0,2}\\$")')
+    const time = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}[:][0-9]{2}[:][0-9]{2}Z$'
+    expect(generateKotlin(schema({ A: objectWith({ type: 'string', pattern: time }) }))).toContain(
+      `Regex("${time.replace('$', '\\$')}")`,
+    )
   })
 
   it('stops on a oneOf whose variants no const or enum tells apart', () => {

@@ -12,7 +12,7 @@ import {
   VoiceIcon,
 } from './icons.tsx'
 import { Sheet } from './Sheet.tsx'
-import type { SetSetting } from './start.ts'
+import type { Mirror, SetSetting } from './start.ts'
 
 export interface RemoteProps {
   /** True once the mirror has welcomed this remote (the Control protocol's hello, answered). */
@@ -24,6 +24,8 @@ export interface RemoteProps {
   onSheet?: (open: boolean) => void
   /** Writes one of the mirror's settings, from the sheet: its calendar link. */
   setSetting?: SetSetting
+  /** Sends a photo to the mirror, from the sheet's Upload Photos. */
+  sendPhoto?: Mirror['sendPhoto']
 }
 
 /** The board's round buttons, in its order: "Back, Home, Play/pause and Voice" (plan p. 13). */
@@ -44,6 +46,7 @@ export default function Remote({
   sheet = false,
   onSheet,
   setSetting,
+  sendPhoto,
 }: RemoteProps) {
   return (
     <div style={board.frame}>
@@ -113,6 +116,7 @@ export default function Remote({
           onClose={() => onSheet?.(false)}
           connected={connected}
           setSetting={setSetting ?? (() => undefined)}
+          {...(sendPhoto === undefined ? {} : { sendPhoto })}
         />
       ) : null}
     </div>

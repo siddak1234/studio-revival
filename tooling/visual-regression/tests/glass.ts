@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { RECORDED_SERVICES, recordedAnswer, SAMPLE_CALENDAR } from '@studio/data/testing'
+import { SAMPLE_PHOTOS, type SamplePhoto } from '@studio/media/testing'
 
 /** The moment every screen is drawn at: 9:41 AM in Cupertino on Tuesday, December 8, 2026. */
 export const DRAWN_AT = new Date('2026-12-08T17:41:00Z')
@@ -29,29 +30,74 @@ interface Request {
   id: string
   capability: string
   op: string
-  args?: { key?: string }
+  args?: { key?: string; id?: string; part?: 'full' | 'thumbnail' }
 }
 
-/** What the stand-in host holds: a calendar link, or none, as before the phone remote sets one. */
+/** What the stand-in host holds. */
 export interface StandIn {
+  /** A calendar link, or none, as before the phone remote sets one. */
   calendarLink: string | null
+  /** The photos on the mirror, newest first. */
+  photos: readonly SamplePhoto[]
+}
+
+const holding: StandIn = { calendarLink: CALENDAR_LINK, photos: SAMPLE_PHOTOS }
+
+/** A JPEG part of a sample photo, in base64; null for a full picture the sample does not have. */
+function part(photos: readonly SamplePhoto[], id: string | undefined, which: string | undefined) {
+  const found = photos.find((sample) => sample.photo.id === id)
+  const bytes = which === 'thumbnail' ? found?.thumbnail : found?.full
+  return bytes == null ? null : Buffer.from(bytes).toString('base64')
 }
 
 /**
- * The stand-in host's answer to an app's request: the calendar link it holds, and the sample
- * calendar (@studio/data/testing) as that link's feed. It answers nothing else, which no screen
- * asks for.
+ * The stand-in host's answer to an app's request: the camera allowed; the calendar link it holds,
+ * with the sample calendar (@studio/data/testing) as that link's feed; and the sample photos
+ * (@studio/media/testing), which Share sends to one phone. It answers nothing else, which no
+ * screen asks for.
  */
-function answer({ id, capability, op, args }: Request, { calendarLink }: StandIn): object {
+function answer({ id, capability, op, args }: Request, { calendarLink, photos }: StandIn): object {
+  const data = part(photos, args?.id, args?.part)
   const result =
-    capability === 'settings' && op === 'get'
-      ? { key: args?.key, value: calendarLink }
-      : capability === 'calendar' && op === 'feed' && calendarLink !== null
-        ? { text: SAMPLE_CALENDAR }
-        : null
+    capability === 'camera'
+      ? { available: true, permission: 'granted' }
+      : capability === 'settings' && op === 'get'
+        ? { key: args?.key, value: calendarLink }
+        : capability === 'calendar' && op === 'feed' && calendarLink !== null
+          ? { text: SAMPLE_CALENDAR }
+          : capability === 'photos' && op === 'list'
+            ? { photos: photos.map((sample) => sample.photo) }
+            : capability === 'photos' && op === 'get' && data !== null
+              ? { id: args?.id, part: args?.part, data }
+              : capability === 'photos' && op === 'send'
+                ? { phones: 1 }
+                : null
   return result === null
     ? { kind: 'response', id, ok: false, error: { code: 'unsupported', message: 'not here' } }
     : { kind: 'response', id, ok: true, capability, op, result }
+}
+
+/**
+ * The camera, for the screenshots: a still scene, the same each time, where Firefox's own fake
+ * camera moves. Run in the page before its scripts.
+ */
+function stillCamera() {
+  navigator.mediaDevices.getUserMedia = async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1080
+    canvas.height = 1440
+    const context = canvas.getContext('2d') as CanvasRenderingContext2D
+    const wall = context.createLinearGradient(0, 0, 1080, 1440)
+    wall.addColorStop(0, '#5d6f86')
+    wall.addColorStop(1, '#1e2836')
+    context.fillStyle = wall
+    context.fillRect(0, 0, 1080, 1440)
+    context.fillStyle = '#c9a27e'
+    context.beginPath()
+    context.arc(540, 620, 260, 0, Math.PI * 2)
+    context.fill()
+    return canvas.captureStream(30)
+  }
 }
 
 /**
@@ -67,12 +113,14 @@ export async function openApp(
   id: string,
   window: string,
   steps: ReadonlyArray<{ input: string; after: (page: Page) => Locator }> = [],
-  standIn: StandIn = { calendarLink: CALENDAR_LINK },
+  standIn: Partial<StandIn> = {},
 ): Promise<void> {
+  const held = { ...holding, ...standIn }
   let relay: (action: string) => void = () => {
     throw new Error('the shell never connected to the stand-in host')
   }
   await useRecordedWorld(page)
+  await page.addInitScript(stillCamera)
   await page.routeWebSocket(BRIDGE, (socket) => {
     socket.onMessage((message) => {
       const said = JSON.parse(String(message)) as { kind?: unknown; app?: unknown }
@@ -84,7 +132,7 @@ export async function openApp(
             socket.send(JSON.stringify({ kind: 'event', topic: 'control', data: { action } }))
         }
       } else if (said.kind === 'request') {
-        socket.send(JSON.stringify(answer(said as Request, standIn)))
+        socket.send(JSON.stringify(answer(said as Request, held)))
       }
     })
   })
@@ -102,4 +150,16 @@ export async function openApp(
   await page.evaluate(async () => {
     await document.fonts.ready
   })
+}
+
+/**
+ * Waits until every image on the page has decoded and every video shows a frame, so a screenshot
+ * taken after its screen's data is in is the same each time.
+ */
+export async function settled(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () =>
+      [...document.images].every((image) => image.complete && image.naturalWidth > 0) &&
+      [...document.querySelectorAll('video')].every((video) => video.readyState >= 2),
+  )
 }

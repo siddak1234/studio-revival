@@ -39,7 +39,38 @@ const results: Record<string, unknown> = {
   'speaker.setVolume': { level: 0.4 },
   'settings.get': { key: 'calendarLink', value: null },
   'calendar.feed': { text: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n' },
+  'photos.list': {
+    photos: [
+      { id: '2', taken: '2026-12-08T17:41:00Z', source: 'mirror', width: 1080, height: 1440 },
+      { id: '1', taken: '2026-12-07T09:00:00Z', source: 'phone', width: 4032, height: 3024 },
+    ],
+  },
+  'photos.get': { id: '1', part: 'thumbnail', data: '/9j/' },
+  'photos.begin': {},
+  'photos.put': {},
+  'photos.finish': {
+    id: '3',
+    taken: '2026-12-08T17:42:00Z',
+    source: 'mirror',
+    width: 1080,
+    height: 1440,
+  },
+  'photos.send': { phones: 1 },
 }
+
+/** A photo kept on the mirror, as the contract writes one. */
+const kept = results['photos.finish'] as Record<string, unknown>
+
+/** An upload's opening and one of its pieces, at their largest. */
+const start = {
+  upload: 'u'.repeat(64),
+  bytes: 6_291_456,
+  thumbnailBytes: 131_072,
+  width: 16_384,
+  height: 16_384,
+  taken: '2026-12-08T17:41:00Z',
+}
+const piece = { upload: 'u1', part: 'full', offset: 6_291_455, data: 'A'.repeat(16_384) }
 const response = (key: string) => {
   const [capability, op] = key.split('.')
   return { kind: 'response', id: '1', ok: true, capability, op, result: results[key] }
@@ -105,6 +136,34 @@ describe('glass.schema.json', () => {
       data: { key: 'calendarLink', value: 'https://example.com/a.ics' },
     },
     { kind: 'event', topic: 'settings', data: { key: 'calendarLink', value: null } },
+    { kind: 'request', id: '9', app: 'photos', capability: 'photos', op: 'list' },
+    {
+      kind: 'request',
+      id: '10',
+      app: 'photos',
+      capability: 'photos',
+      op: 'get',
+      args: { id: '1', part: 'full' },
+    },
+    { kind: 'request', id: '11', app: 'camera', capability: 'photos', op: 'begin', args: start },
+    { kind: 'request', id: '12', app: 'camera', capability: 'photos', op: 'put', args: piece },
+    {
+      kind: 'request',
+      id: '13',
+      app: 'camera',
+      capability: 'photos',
+      op: 'finish',
+      args: { upload: 'u1' },
+    },
+    {
+      kind: 'request',
+      id: '14',
+      app: 'photos',
+      capability: 'photos',
+      op: 'send',
+      args: { id: '1' },
+    },
+    { kind: 'event', topic: 'photos', data: kept },
   ])('accepts capability message %#', (message) => {
     expect(isCapability(message), JSON.stringify(isCapability.errors)).toBe(true)
   })
@@ -174,6 +233,70 @@ describe('glass.schema.json', () => {
     ],
     [
       {
+        kind: 'request',
+        id: '1',
+        app: 'camera',
+        capability: 'photos',
+        op: 'put',
+        args: { ...piece, data: 'A'.repeat(16_385) },
+      },
+      'a piece past 16,384 characters',
+    ],
+    [
+      {
+        kind: 'request',
+        id: '1',
+        app: 'camera',
+        capability: 'photos',
+        op: 'put',
+        args: { ...piece, data: 'not base64!' },
+      },
+      'a piece that is not base64',
+    ],
+    [
+      {
+        kind: 'request',
+        id: '1',
+        app: 'camera',
+        capability: 'photos',
+        op: 'begin',
+        args: { ...start, bytes: 6_291_457 },
+      },
+      'a photo past 6 MiB',
+    ],
+    [
+      {
+        kind: 'request',
+        id: '1',
+        app: 'camera',
+        capability: 'photos',
+        op: 'begin',
+        args: { ...start, taken: '2026-12-08 17:41' },
+      },
+      'a time that is not a Timestamp',
+    ],
+    [
+      {
+        kind: 'request',
+        id: '1',
+        app: 'camera',
+        capability: 'photos',
+        op: 'begin',
+        args: { ...start, upload: 'u/1' },
+      },
+      'an upload id outside its pattern',
+    ],
+    [
+      { ...response('photos.list'), result: { photos: Array(10_001).fill(kept) } },
+      'a list past 10,000 photos',
+    ],
+    [
+      { ...response('photos.get'), result: { id: '1', part: 'small', data: '' } },
+      'an unknown part',
+    ],
+    [{ kind: 'event', topic: 'photos', data: { ...kept, source: 'cloud' } }, 'an unknown source'],
+    [
+      {
         kind: 'response',
         id: '1',
         ok: false,
@@ -197,6 +320,12 @@ describe('glass.schema.json', () => {
     { kind: 'denied', reason: 'invalid' },
     { kind: 'setting', key: 'calendarLink', value: 'https://example.com/a.ics' },
     { kind: 'setting', key: 'calendarLink', value: null },
+    { kind: 'photoBegin', start },
+    { kind: 'photoPut', put: piece },
+    { kind: 'photoFinish', upload: 'u1' },
+    { kind: 'photoSaved', upload: 'u1', photo: kept },
+    { kind: 'photoRefused', upload: 'u1', reason: 'busy', message: 'another upload is open' },
+    { kind: 'photo', photo: kept, data: '/9j/' },
   ])('accepts control message %#', (message) => {
     expect(isControl(message), JSON.stringify(isControl.errors)).toBe(true)
   })
@@ -210,6 +339,13 @@ describe('glass.schema.json', () => {
     [{ kind: 'setting', key: 'calendarLink', value: 'x'.repeat(301) }, 'a link past 300'],
     [{ kind: 'setting', key: 'theme', value: 'dark' }, 'a setting the host does not keep'],
     [{ kind: 'setting', key: 'calendarLink' }, 'no value'],
+    [
+      { kind: 'photoBegin', start: { ...start, thumbnailBytes: 131_073 } },
+      'a thumbnail past 128 KiB',
+    ],
+    [{ kind: 'photoPut', put: { ...piece, offset: -1 } }, 'a negative offset'],
+    [{ kind: 'photoRefused', upload: 'u1', reason: 'full', message: '' }, 'an unknown reason'],
+    [{ kind: 'photo', photo: kept, data: 'A'.repeat(8_388_609) }, 'a photo past 6 MiB'],
   ])('rejects control message %# (%s)', (message, reason) => {
     expect(isControl(message), reason).toBe(false)
   })
@@ -221,7 +357,8 @@ describe('glass.schema.json', () => {
 
   it('has no host-to-remote state message: the remote board shows only "Connected"', () => {
     expect(isControl({ kind: 'state', app: 'home', volume: 0.5 })).toBe(false)
-    // The host sends the remote only welcome and denied; every other message is the remote's.
+    // The host sends the remote welcome and denied, the answers to its uploads (photoSaved,
+    // photoRefused) and the photos the mirror sends it (photo); every other message is the remote's.
     const control = (schema as { $defs: Record<string, { oneOf?: Array<{ $ref: string }> }> }).$defs
       .ControlMessage
     expect(control?.oneOf?.map((variant) => variant.$ref)).toEqual([
@@ -230,6 +367,12 @@ describe('glass.schema.json', () => {
       '#/$defs/Welcome',
       '#/$defs/ControlDenied',
       '#/$defs/ControlSetting',
+      '#/$defs/ControlPhotoBegin',
+      '#/$defs/ControlPhotoPut',
+      '#/$defs/ControlPhotoFinish',
+      '#/$defs/ControlPhotoSaved',
+      '#/$defs/ControlPhotoRefused',
+      '#/$defs/ControlPhoto',
     ])
   })
 
@@ -270,7 +413,63 @@ function fakeHost(
   return received
 }
 
+/** A photo to send: two JPEGs' worth of bytes, the full one in two pieces. */
+const newPhoto = {
+  full: new Uint8Array(20_000).fill(1),
+  thumbnail: new Uint8Array(100).fill(2),
+  width: 1080,
+  height: 1440,
+  taken: '2026-12-08T17:42:00Z',
+}
+
 describe('CapabilityClient', () => {
+  it('lists, gets, adds in pieces and sends photos, each message by the schema', async () => {
+    const [ui, host] = memoryPair()
+    const received = fakeHost(host) as Array<{ kind: string; op?: string; args?: object }>
+    const client = await CapabilityClient.connect(ui, 'camera')
+    await expect(client.photos.list()).resolves.toEqual(
+      (results['photos.list'] as { photos: unknown[] }).photos,
+    )
+    await expect(client.photos.get('1', 'thumbnail')).resolves.toEqual(
+      Uint8Array.from([0xff, 0xd8, 0xff]),
+    )
+    await expect(client.photos.add(newPhoto)).resolves.toEqual(kept)
+    await expect(client.photos.send('1')).resolves.toBe(1)
+    const requests = received.filter((m) => m.kind === 'request')
+    expect(requests.map((m) => m.op)).toEqual([
+      'list',
+      'get',
+      'begin',
+      'put',
+      'put',
+      'put',
+      'finish',
+      'send',
+    ])
+    expect(requests[2]?.args).toEqual({
+      upload: 'u1',
+      bytes: 20_000,
+      thumbnailBytes: 100,
+      width: 1080,
+      height: 1440,
+      taken: '2026-12-08T17:42:00Z',
+    })
+    expect(requests.slice(3, 6).map((m) => m.args)).toMatchObject([
+      { upload: 'u1', part: 'thumbnail', offset: 0 },
+      { upload: 'u1', part: 'full', offset: 0 },
+      { upload: 'u1', part: 'full', offset: 12_288 },
+    ])
+  })
+
+  it('refuses a photo over the limits before it sends any of it', async () => {
+    const [ui, host] = memoryPair()
+    const received = fakeHost(host) as Array<{ kind: string }>
+    const client = await CapabilityClient.connect(ui, 'camera')
+    const huge = { ...newPhoto, full: new Uint8Array(6_291_457) }
+    await expect(client.photos.add(huge)).rejects.toBeInstanceOf(RangeError)
+    expect(received.filter((m) => m.kind === 'request')).toEqual([])
+  })
+
   it('says hello, sends valid requests and resolves each result', async () => {
     const [ui, host] = memoryPair()
     const received = fakeHost(host)
@@ -322,6 +521,62 @@ describe('CapabilityClient', () => {
 })
 
 describe('ControlClient', () => {
+  /** A mirror that keeps the first photo, refuses every other, and checks each message. */
+  function keeping(host: Transport) {
+    const received: Array<{ kind: string; upload?: string }> = []
+    host.onMessage((message) => {
+      expect(isControl(message), JSON.stringify(isControl.errors)).toBe(true)
+      const m = message as { kind: string; upload?: string }
+      received.push(m)
+      if (m.kind === 'hello') host.send({ kind: 'welcome', version: 1 })
+      if (m.kind !== 'photoFinish') return
+      const answer =
+        m.upload === 'u1'
+          ? { kind: 'photoSaved', upload: 'u1', photo: kept }
+          : { kind: 'photoRefused', upload: m.upload, reason: 'storage', message: 'full' }
+      expect(isControl(answer), JSON.stringify(isControl.errors)).toBe(true)
+      host.send(answer)
+    })
+    return received
+  }
+
+  it('sends a photo in pieces, resolving once the mirror keeps it and rejecting when it refuses', async () => {
+    const [remote, host] = memoryPair()
+    const received = keeping(host)
+    const client = await ControlClient.connect(remote, 'token')
+    await expect(client.sendPhoto(newPhoto)).resolves.toEqual(kept)
+    await expect(client.sendPhoto(newPhoto)).rejects.toMatchObject({
+      name: 'PhotoRefusedError',
+      reason: 'storage',
+    })
+    expect(received.map((m) => m.kind)).toEqual([
+      'hello',
+      ...['photoBegin', 'photoPut', 'photoPut', 'photoPut', 'photoFinish'],
+      ...['photoBegin', 'photoPut', 'photoPut', 'photoPut', 'photoFinish'],
+    ])
+    await expect(client.sendPhoto({ ...newPhoto, width: 0 })).rejects.toBeInstanceOf(RangeError)
+    expect(received).toHaveLength(11)
+  })
+
+  it('hands on each photo the mirror sends, and rejects an unanswered one when the session ends', async () => {
+    const [remote, host] = memoryPair()
+    host.onMessage((message) => {
+      if ((message as { kind: string }).kind === 'hello') host.send({ kind: 'welcome', version: 1 })
+    })
+    const client = await ControlClient.connect(remote, 'token')
+    const got: unknown[] = []
+    client.onPhoto((photo, jpeg) => got.push([photo, jpeg]))
+    host.send({ kind: 'photo', photo: kept, data: '/9j/' })
+    await tick()
+    expect(got).toEqual([[kept, Uint8Array.from([0xff, 0xd8, 0xff])]])
+    const pending = client.sendPhoto(newPhoto)
+    host.close()
+    await expect(pending).rejects.toThrow(
+      'the connection to the mirror ended before it kept the photo',
+    )
+    await expect(client.sendPhoto(newPhoto)).rejects.toThrow('not connected')
+  })
+
   it('pairs on welcome and sends valid input', async () => {
     const [remote, host] = memoryPair()
     const received: unknown[] = []

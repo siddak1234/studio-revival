@@ -3,10 +3,10 @@ import {
   CalendarError,
   calendarMonth,
   type Calendar as Feed,
-  locate,
   readCalendar,
   wallMinutes,
 } from '@studio/data'
+import { usePlaceZone } from '@studio/data/react'
 import { useTabs } from '@studio/ui'
 import { useEffect, useMemo, useState } from 'react'
 import { Calendar, calendarTabs } from './Calendar.tsx'
@@ -61,24 +61,6 @@ function useMinute(): number {
     return () => clearInterval(timer)
   }, [])
   return now
-}
-
-/** The time zone of the mirror's place; without a place, the engine's own, as Clock keeps. */
-function usePlaceZone(): string {
-  const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
-  useEffect(() => {
-    let open = true
-    locate().then(
-      (place) => {
-        if (open) setZone(place.timeZone)
-      },
-      () => undefined,
-    )
-    return () => {
-      open = false
-    }
-  }, [])
-  return zone
 }
 
 /**

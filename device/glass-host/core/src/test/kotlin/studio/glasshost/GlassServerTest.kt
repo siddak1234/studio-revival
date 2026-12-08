@@ -255,6 +255,7 @@ class GlassServerTest {
                 override fun setVolume(args: Volume) = Volume(args.level * 2)
             },
             ports.feed,
+            ports.photos,
         )
         val h = start(ports = failing)
         val clock = h.ui("clock")
@@ -437,6 +438,14 @@ class GlassServerTest {
             emptyList<String>(),
             Side.REMOTE.errors("""{"kind":"setting","key":"calendarLink","value":"${emoji.repeat(301)}"}"""),
         )
+        val upload = "u".repeat(64)
+        val piece = { data: String ->
+            mapOf(
+                "kind" to "photoPut",
+                "put" to mapOf("upload" to upload, "part" to "thumbnail", "offset" to 6_291_455, "data" to data),
+            )
+        }
+        assertNotEquals(emptyList<String>(), Side.REMOTE.errors(escapedJson(piece("A".repeat(16_385)))))
         val id = emoji.repeat(64)
         val set = escapedJson(
             mapOf(
@@ -454,10 +463,12 @@ class GlassServerTest {
             mapOf("kind" to "hello", "protocol" to "control", "version" to 1, "pairingToken" to emoji.repeat(256)),
         )
         assertEquals(3_354, hello.toByteArray(Charsets.UTF_8).size)
-        // The largest on /remote: a setting with a 300-character calendar link.
         val setting = escapedJson(mapOf("kind" to "setting", "key" to "calendarLink", "value" to emoji.repeat(300)))
         assertEquals(3_805, setting.toByteArray(Charsets.UTF_8).size)
-        assertTrue(788_700 <= GlassServer.UI_MESSAGE_LIMIT && 3_805 <= GlassServer.REMOTE_MESSAGE_LIMIT)
+        // The largest on /remote: a piece of a photo the phone sends, base64's characters escaped too.
+        val put = escapedJson(piece("A".repeat(16_384)))
+        assertEquals(98_993, put.toByteArray(Charsets.UTF_8).size)
+        assertTrue(788_700 <= GlassServer.UI_MESSAGE_LIMIT && 98_993 <= GlassServer.REMOTE_MESSAGE_LIMIT)
         val h = start(AppManifests { TEST_MANIFESTS + AppManifest(app, setOf("storage")) })
         RawSocket.open(Side.UI, h.server.uiPort).use { socket ->
             socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "capability", "version" to 1, "app" to app)))
@@ -472,8 +483,15 @@ class GlassServerTest {
         RawSocket.open(Side.REMOTE, h.server.remotePort).use { socket ->
             socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "control", "version" to 1, "pairingToken" to DEV_PAIRING_TOKEN)))
             assertEquals(WELCOME, socket.next())
-            // Read whole (no 1009), and ignored, as no host fetches a link of emoji: the next hello,
-            // a second one, then closes the socket normally.
+            // Read whole (no 1009): the piece is refused, as no upload is open, which only a host
+            // that read it all can say.
+            socket.send(put)
+            assertEquals(
+                json("""{"kind":"photoRefused","upload":"$upload","reason":"invalid","message":"no upload $upload is open on this socket"}"""),
+                socket.next(),
+            )
+            // Read whole too, and ignored, as no host fetches a link of emoji: the next hello, a
+            // second one, then closes the socket normally.
             socket.send(setting)
             socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "control", "version" to 1, "pairingToken" to DEV_PAIRING_TOKEN)))
             assertEquals(1000, socket.closeCode())

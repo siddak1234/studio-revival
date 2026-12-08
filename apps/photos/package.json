@@ -9,6 +9,8 @@
   },
   "dependencies": {
     "@studio/bridge": "workspace:*",
+    "@studio/data": "workspace:*",
+    "@studio/media": "workspace:*",
     "@studio/ui": "workspace:*",
     "react": "19.3.1"
   },

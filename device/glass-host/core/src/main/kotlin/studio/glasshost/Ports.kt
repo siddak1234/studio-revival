@@ -3,6 +3,10 @@ package studio.glasshost
 import studio.glasshost.contract.DisplayInfo
 import studio.glasshost.contract.KeepAwake
 import studio.glasshost.contract.PermissionStatus
+import studio.glasshost.contract.Photo
+import studio.glasshost.contract.PhotoPart
+import studio.glasshost.contract.PhotoSource
+import studio.glasshost.contract.UploadStart
 import studio.glasshost.contract.Volume
 
 // The parts of glass-host that touch the device. Each is an interface, so the core runs and is
@@ -70,8 +74,28 @@ fun interface FeedPort {
 }
 
 /**
+ * Where the mirror keeps photos (glass.schema.json, the photos operations and ControlPhoto*): on
+ * the device, files (Phase 2); in the dev host and the tests, memory. The host checks each upload,
+ * and the 10,000-photo limit, before a photo reaches it.
+ */
+interface PhotoStorePort {
+    /** How many photos it holds. */
+    fun count(): Int
+
+    /** Keeps a whole upload's photo, its two JPEGs, and gives it its id. Throws if it cannot. */
+    fun keep(start: UploadStart, source: PhotoSource, full: ByteArray, thumbnail: ByteArray): Photo
+
+    /** Every photo, newest first: by when each was taken, then the one kept last. */
+    fun list(): List<Photo>
+
+    /** One of a photo's JPEGs, with the photo; null for an id it holds no photo for. */
+    fun read(id: String, part: PhotoPart): Pair<Photo, ByteArray>?
+}
+
+/**
  * One port per capability the Capability API names (plan p. 6: "camera frame, mic, display,
- * storage, speaker"), and the feed the calendar reads. The host's settings live in [storage].
+ * storage, speaker"), the feed the calendar reads, and the photos the mirror keeps. The host's
+ * settings live in [storage].
  */
 class Ports(
     val camera: PermissionPort,
@@ -80,4 +104,5 @@ class Ports(
     val storage: StoragePort,
     val speaker: SpeakerPort,
     val feed: FeedPort,
+    val photos: PhotoStorePort,
 )

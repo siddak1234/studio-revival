@@ -2,6 +2,7 @@
 // Do not edit by hand: packages/bridge's tests fail when this file is out of date.
 package studio.glasshost.contract
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -18,6 +19,9 @@ class ContractViolation(val path: String, val reason: String) :
 
 private val APP_ID_PATTERN = Regex("^[a-z][a-z0-9-]*\$")
 private val STORAGE_KEY_PATTERN = Regex("^[A-Za-z0-9._-]{1,128}\$")
+private val TIMESTAMP_PATTERN = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}[:][0-9]{2}[:][0-9]{2}Z\$")
+private val PHOTO_ID_PATTERN = Regex("^[A-Za-z0-9_-]{1,64}\$")
+private val PHOTO_DATA_DATA_PATTERN = Regex("^[A-Za-z0-9+/]*={0,2}\$")
 
 object AppId {
     /** The most characters a value may have, counted as JSON Schema counts them. */
@@ -300,6 +304,255 @@ data class CalendarFeed(
     }
 }
 
+/** An instant in UTC, to the second (ISO 8601), such as 2026-12-08T17:41:00Z. */
+object Timestamp {
+    fun fromJson(element: JsonElement, at: String = ""): String =
+        checkString(element.string(at), at, pattern = TIMESTAMP_PATTERN)
+}
+
+/** A photo's id on the mirror, which the host gives it. */
+object PhotoId {
+    fun fromJson(element: JsonElement, at: String = ""): String =
+        checkString(element.string(at), at, pattern = PHOTO_ID_PATTERN)
+}
+
+/** An upload's id, which its sender chooses. One upload at a time is open on a socket. */
+object UploadId {
+    fun fromJson(element: JsonElement, at: String = ""): String =
+        checkString(element.string(at), at, pattern = PHOTO_ID_PATTERN)
+}
+
+/** The mirror keeps a photo as two JPEGs: the full picture, and a square thumbnail for the library's grid. Both are made by whoever sends the photo, so no host decodes images. */
+enum class PhotoPart(val json: String) {
+    FULL("full"),
+    THUMBNAIL("thumbnail"),
+    ;
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotoPart {
+            val value = element.string(at)
+            return entries.firstOrNull { it.json == value }
+                ?: throw ContractViolation(at, "must be equal to one of the allowed values")
+        }
+    }
+}
+
+/** A photo kept on the mirror. taken: when it was taken, or when it reached the mirror if that is not known. width and height: the full picture's, in pixels. */
+data class Photo(
+    /** A photo's id on the mirror, which the host gives it. */
+    val id: String,
+    /** An instant in UTC, to the second (ISO 8601), such as 2026-12-08T17:41:00Z. */
+    val taken: String,
+    val source: PhotoSource,
+    val width: Int,
+    val height: Int,
+) {
+    init {
+        checkString(id, "/id", pattern = PHOTO_ID_PATTERN)
+        checkString(taken, "/taken", pattern = TIMESTAMP_PATTERN)
+        checkInteger(width, "/width", minimum = 1, maximum = 16384)
+        checkInteger(height, "/height", minimum = 1, maximum = 16384)
+    }
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("id", id)
+        put("taken", taken)
+        put("source", source.json)
+        put("width", width)
+        put("height", height)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): Photo {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "id", "taken", "source", "width", "height")
+            return Photo(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", pattern = PHOTO_ID_PATTERN),
+                taken = checkString(o.field(at, "taken").string("$at/taken"), "$at/taken", pattern = TIMESTAMP_PATTERN),
+                source = PhotoSource.fromJson(o.field(at, "source"), "$at/source"),
+                width = checkInteger(o.field(at, "width").integer("$at/width"), "$at/width", minimum = 1, maximum = 16384),
+                height = checkInteger(o.field(at, "height").integer("$at/height"), "$at/height", minimum = 1, maximum = 16384),
+            )
+        }
+    }
+}
+
+/** phone: sent from the phone remote; mirror: taken on the mirror. */
+enum class PhotoSource(val json: String) {
+    PHONE("phone"),
+    MIRROR("mirror"),
+    ;
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotoSource {
+            val value = element.string(at)
+            return entries.firstOrNull { it.json == value }
+                ?: throw ContractViolation(at, "must be equal to one of the allowed values")
+        }
+    }
+}
+
+data class PhotoList(
+    /** Newest first: by when each was taken, then the one kept last. The mirror keeps at most 10,000. */
+    val photos: List<Photo>,
+) {
+    init {
+        checkItems(photos, "/photos", maxItems = 10000)
+    }
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("photos", JsonArray(photos.map { it.toJson() }))
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotoList {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "photos")
+            return PhotoList(
+                photos = o.field(at, "photos").listAt("$at/photos", 10000) { item, itemAt -> Photo.fromJson(item, itemAt) },
+            )
+        }
+    }
+}
+
+data class PhotoData(
+    /** A photo's id on the mirror, which the host gives it. */
+    val id: String,
+    val part: PhotoPart,
+    /** The JPEG, in base64: up to 6 MiB. */
+    val data: String,
+) {
+    init {
+        checkString(id, "/id", pattern = PHOTO_ID_PATTERN)
+        checkString(data, "/data", maxLength = 8388608, pattern = PHOTO_DATA_DATA_PATTERN)
+    }
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("id", id)
+        put("part", part.json)
+        put("data", data)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotoData {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "id", "part", "data")
+            return PhotoData(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", pattern = PHOTO_ID_PATTERN),
+                part = PhotoPart.fromJson(o.field(at, "part"), "$at/part"),
+                data = checkString(o.field(at, "data").string("$at/data"), "$at/data", maxLength = 8388608, pattern = PHOTO_DATA_DATA_PATTERN),
+            )
+        }
+    }
+}
+
+data class PhotoSent(
+    /** How many paired phone remotes the photo went to. */
+    val phones: Int,
+) {
+    init {
+        checkInteger(phones, "/phones", minimum = 0, maximum = 1000)
+    }
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("phones", phones)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotoSent {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "phones")
+            return PhotoSent(
+                phones = checkInteger(o.field(at, "phones").integer("$at/phones"), "$at/phones", minimum = 0, maximum = 1000),
+            )
+        }
+    }
+}
+
+/** Opens the upload of one photo: the sizes of its two JPEGs, then its pieces follow (UploadPart), then its end. The host keeps the photo once both JPEGs are whole and each starts as a JPEG does. */
+data class UploadStart(
+    /** An upload's id, which its sender chooses. One upload at a time is open on a socket. */
+    val upload: String,
+    /** The full picture's size, in bytes: up to 6 MiB. */
+    val bytes: Int,
+    /** The thumbnail's size, in bytes: up to 128 KiB. */
+    val thumbnailBytes: Int,
+    val width: Int,
+    val height: Int,
+    /** An instant in UTC, to the second (ISO 8601), such as 2026-12-08T17:41:00Z. */
+    val taken: String,
+) {
+    init {
+        checkString(upload, "/upload", pattern = PHOTO_ID_PATTERN)
+        checkInteger(bytes, "/bytes", minimum = 1, maximum = 6291456)
+        checkInteger(thumbnailBytes, "/thumbnailBytes", minimum = 1, maximum = 131072)
+        checkInteger(width, "/width", minimum = 1, maximum = 16384)
+        checkInteger(height, "/height", minimum = 1, maximum = 16384)
+        checkString(taken, "/taken", pattern = TIMESTAMP_PATTERN)
+    }
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("upload", upload)
+        put("bytes", bytes)
+        put("thumbnailBytes", thumbnailBytes)
+        put("width", width)
+        put("height", height)
+        put("taken", taken)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): UploadStart {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "upload", "bytes", "thumbnailBytes", "width", "height", "taken")
+            return UploadStart(
+                upload = checkString(o.field(at, "upload").string("$at/upload"), "$at/upload", pattern = PHOTO_ID_PATTERN),
+                bytes = checkInteger(o.field(at, "bytes").integer("$at/bytes"), "$at/bytes", minimum = 1, maximum = 6291456),
+                thumbnailBytes = checkInteger(o.field(at, "thumbnailBytes").integer("$at/thumbnailBytes"), "$at/thumbnailBytes", minimum = 1, maximum = 131072),
+                width = checkInteger(o.field(at, "width").integer("$at/width"), "$at/width", minimum = 1, maximum = 16384),
+                height = checkInteger(o.field(at, "height").integer("$at/height"), "$at/height", minimum = 1, maximum = 16384),
+                taken = checkString(o.field(at, "taken").string("$at/taken"), "$at/taken", pattern = TIMESTAMP_PATTERN),
+            )
+        }
+    }
+}
+
+/** The next piece of one of an upload's two JPEGs. */
+data class UploadPart(
+    /** An upload's id, which its sender chooses. One upload at a time is open on a socket. */
+    val upload: String,
+    val part: PhotoPart,
+    /** Where in its JPEG the piece goes, in bytes: where the pieces before it end. */
+    val offset: Int,
+    /** The piece, in base64. */
+    val data: String,
+) {
+    init {
+        checkString(upload, "/upload", pattern = PHOTO_ID_PATTERN)
+        checkInteger(offset, "/offset", minimum = 0, maximum = 6291455)
+        checkString(data, "/data", minLength = 4, maxLength = 16384, pattern = PHOTO_DATA_DATA_PATTERN)
+    }
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("upload", upload)
+        put("part", part.json)
+        put("offset", offset)
+        put("data", data)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): UploadPart {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "upload", "part", "offset", "data")
+            return UploadPart(
+                upload = checkString(o.field(at, "upload").string("$at/upload"), "$at/upload", pattern = PHOTO_ID_PATTERN),
+                part = PhotoPart.fromJson(o.field(at, "part"), "$at/part"),
+                offset = checkInteger(o.field(at, "offset").integer("$at/offset"), "$at/offset", minimum = 0, maximum = 6291455),
+                data = checkString(o.field(at, "data").string("$at/data"), "$at/data", minLength = 4, maxLength = 16384, pattern = PHOTO_DATA_DATA_PATTERN),
+            )
+        }
+    }
+}
+
 /** The first message on a socket. It names the one app that socket speaks for; the page says which app it is, and with one web bundle (decision 14) the host cannot check that claim. The host answers welcome, or CapabilityDenied when it cannot accept the hello, and closes a socket that says hello again, whatever that hello holds. */
 data class CapabilityHello(
     val app: String,
@@ -370,7 +623,7 @@ enum class CapabilityDeniedReason(val json: String) {
     }
 }
 
-/** One variant per capability operation. Camera and mic frames never cross this bridge: the engine captures them itself, and this API carries permission and state only (FUP1-03). */
+/** One variant per capability operation. Camera and mic frames never cross this bridge: the engine captures them itself, and this API carries permission and state for them (FUP1-03). A photo the owner keeps is one file, not a stream: it crosses in pieces (photos.begin, put and finish). */
 sealed interface CapabilityRequest : CapabilityMessage {
     val id: String
     val app: String
@@ -394,6 +647,12 @@ sealed interface CapabilityRequest : CapabilityMessage {
                 listOf(JsonPrimitive("speaker"), JsonPrimitive("setVolume")) -> SpeakerSetVolumeRequest.fromJson(o, at)
                 listOf(JsonPrimitive("settings"), JsonPrimitive("get")) -> SettingsGetRequest.fromJson(o, at)
                 listOf(JsonPrimitive("calendar"), JsonPrimitive("feed")) -> CalendarFeedRequest.fromJson(o, at)
+                listOf(JsonPrimitive("photos"), JsonPrimitive("list")) -> PhotosListRequest.fromJson(o, at)
+                listOf(JsonPrimitive("photos"), JsonPrimitive("get")) -> PhotosGetRequest.fromJson(o, at)
+                listOf(JsonPrimitive("photos"), JsonPrimitive("begin")) -> PhotosBeginRequest.fromJson(o, at)
+                listOf(JsonPrimitive("photos"), JsonPrimitive("put")) -> PhotosPutRequest.fromJson(o, at)
+                listOf(JsonPrimitive("photos"), JsonPrimitive("finish")) -> PhotosFinishRequest.fromJson(o, at)
+                listOf(JsonPrimitive("photos"), JsonPrimitive("send")) -> PhotosSendRequest.fromJson(o, at)
                 else -> throw ContractViolation(at, "must match exactly one schema in oneOf")
             }
         }
@@ -974,6 +1233,309 @@ data class CalendarFeedRequest(
     }
 }
 
+data class PhotosListRequest(
+    override val id: String,
+    override val app: String,
+) : CapabilityRequest {
+    override val kind: String get() = "request"
+    override val capability: String get() = "photos"
+    override val op: String get() = "list"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "request")
+        put("id", id)
+        put("app", app)
+        put("capability", "photos")
+        put("op", "list")
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosListRequest {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "app", "capability", "op")
+            o.constant(at, "kind", JsonPrimitive("request"))
+            o.constant(at, "capability", JsonPrimitive("photos"))
+            o.constant(at, "op", JsonPrimitive("list"))
+            return PhotosListRequest(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
+            )
+        }
+    }
+}
+
+data class PhotosGetRequest(
+    override val id: String,
+    override val app: String,
+    val args: PhotosGetRequestArgs,
+) : CapabilityRequest {
+    override val kind: String get() = "request"
+    override val capability: String get() = "photos"
+    override val op: String get() = "get"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "request")
+        put("id", id)
+        put("app", app)
+        put("capability", "photos")
+        put("op", "get")
+        put("args", args.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosGetRequest {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "app", "capability", "op", "args")
+            o.constant(at, "kind", JsonPrimitive("request"))
+            o.constant(at, "capability", JsonPrimitive("photos"))
+            o.constant(at, "op", JsonPrimitive("get"))
+            return PhotosGetRequest(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
+                args = PhotosGetRequestArgs.fromJson(o.field(at, "args"), "$at/args"),
+            )
+        }
+    }
+}
+
+data class PhotosGetRequestArgs(
+    /** A photo's id on the mirror, which the host gives it. */
+    val id: String,
+    val part: PhotoPart,
+) {
+    init {
+        checkString(id, "/id", pattern = PHOTO_ID_PATTERN)
+    }
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("id", id)
+        put("part", part.json)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosGetRequestArgs {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "id", "part")
+            return PhotosGetRequestArgs(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", pattern = PHOTO_ID_PATTERN),
+                part = PhotoPart.fromJson(o.field(at, "part"), "$at/part"),
+            )
+        }
+    }
+}
+
+data class PhotosBeginRequest(
+    override val id: String,
+    override val app: String,
+    val args: UploadStart,
+) : CapabilityRequest {
+    override val kind: String get() = "request"
+    override val capability: String get() = "photos"
+    override val op: String get() = "begin"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "request")
+        put("id", id)
+        put("app", app)
+        put("capability", "photos")
+        put("op", "begin")
+        put("args", args.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosBeginRequest {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "app", "capability", "op", "args")
+            o.constant(at, "kind", JsonPrimitive("request"))
+            o.constant(at, "capability", JsonPrimitive("photos"))
+            o.constant(at, "op", JsonPrimitive("begin"))
+            return PhotosBeginRequest(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
+                args = UploadStart.fromJson(o.field(at, "args"), "$at/args"),
+            )
+        }
+    }
+}
+
+data class PhotosPutRequest(
+    override val id: String,
+    override val app: String,
+    val args: UploadPart,
+) : CapabilityRequest {
+    override val kind: String get() = "request"
+    override val capability: String get() = "photos"
+    override val op: String get() = "put"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "request")
+        put("id", id)
+        put("app", app)
+        put("capability", "photos")
+        put("op", "put")
+        put("args", args.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosPutRequest {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "app", "capability", "op", "args")
+            o.constant(at, "kind", JsonPrimitive("request"))
+            o.constant(at, "capability", JsonPrimitive("photos"))
+            o.constant(at, "op", JsonPrimitive("put"))
+            return PhotosPutRequest(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
+                args = UploadPart.fromJson(o.field(at, "args"), "$at/args"),
+            )
+        }
+    }
+}
+
+data class PhotosFinishRequest(
+    override val id: String,
+    override val app: String,
+    val args: PhotosFinishRequestArgs,
+) : CapabilityRequest {
+    override val kind: String get() = "request"
+    override val capability: String get() = "photos"
+    override val op: String get() = "finish"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "request")
+        put("id", id)
+        put("app", app)
+        put("capability", "photos")
+        put("op", "finish")
+        put("args", args.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosFinishRequest {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "app", "capability", "op", "args")
+            o.constant(at, "kind", JsonPrimitive("request"))
+            o.constant(at, "capability", JsonPrimitive("photos"))
+            o.constant(at, "op", JsonPrimitive("finish"))
+            return PhotosFinishRequest(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
+                args = PhotosFinishRequestArgs.fromJson(o.field(at, "args"), "$at/args"),
+            )
+        }
+    }
+}
+
+data class PhotosFinishRequestArgs(
+    /** An upload's id, which its sender chooses. One upload at a time is open on a socket. */
+    val upload: String,
+) {
+    init {
+        checkString(upload, "/upload", pattern = PHOTO_ID_PATTERN)
+    }
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("upload", upload)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosFinishRequestArgs {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "upload")
+            return PhotosFinishRequestArgs(
+                upload = checkString(o.field(at, "upload").string("$at/upload"), "$at/upload", pattern = PHOTO_ID_PATTERN),
+            )
+        }
+    }
+}
+
+data class PhotosSendRequest(
+    override val id: String,
+    override val app: String,
+    val args: PhotosSendRequestArgs,
+) : CapabilityRequest {
+    override val kind: String get() = "request"
+    override val capability: String get() = "photos"
+    override val op: String get() = "send"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "request")
+        put("id", id)
+        put("app", app)
+        put("capability", "photos")
+        put("op", "send")
+        put("args", args.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosSendRequest {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "app", "capability", "op", "args")
+            o.constant(at, "kind", JsonPrimitive("request"))
+            o.constant(at, "capability", JsonPrimitive("photos"))
+            o.constant(at, "op", JsonPrimitive("send"))
+            return PhotosSendRequest(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
+                args = PhotosSendRequestArgs.fromJson(o.field(at, "args"), "$at/args"),
+            )
+        }
+    }
+}
+
+data class PhotosSendRequestArgs(
+    /** A photo's id on the mirror, which the host gives it. */
+    val id: String,
+) {
+    init {
+        checkString(id, "/id", pattern = PHOTO_ID_PATTERN)
+    }
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("id", id)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosSendRequestArgs {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "id")
+            return PhotosSendRequestArgs(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", pattern = PHOTO_ID_PATTERN),
+            )
+        }
+    }
+}
+
 sealed interface CapabilityResponse : CapabilityMessage {
     val id: String
     val ok: Boolean
@@ -1012,6 +1574,12 @@ sealed interface CapabilitySuccess : CapabilityResponse {
                 listOf(JsonPrimitive("speaker"), JsonPrimitive("setVolume")) -> SpeakerSetVolumeResponse.fromJson(o, at)
                 listOf(JsonPrimitive("settings"), JsonPrimitive("get")) -> SettingsGetResponse.fromJson(o, at)
                 listOf(JsonPrimitive("calendar"), JsonPrimitive("feed")) -> CalendarFeedResponse.fromJson(o, at)
+                listOf(JsonPrimitive("photos"), JsonPrimitive("list")) -> PhotosListResponse.fromJson(o, at)
+                listOf(JsonPrimitive("photos"), JsonPrimitive("get")) -> PhotosGetResponse.fromJson(o, at)
+                listOf(JsonPrimitive("photos"), JsonPrimitive("begin")) -> PhotosBeginResponse.fromJson(o, at)
+                listOf(JsonPrimitive("photos"), JsonPrimitive("put")) -> PhotosPutResponse.fromJson(o, at)
+                listOf(JsonPrimitive("photos"), JsonPrimitive("finish")) -> PhotosFinishResponse.fromJson(o, at)
+                listOf(JsonPrimitive("photos"), JsonPrimitive("send")) -> PhotosSendResponse.fromJson(o, at)
                 else -> throw ContractViolation(at, "must match exactly one schema in oneOf")
             }
         }
@@ -1512,6 +2080,234 @@ data class CalendarFeedResponse(
     }
 }
 
+data class PhotosListResponse(
+    override val id: String,
+    val result: PhotoList,
+) : CapabilitySuccess {
+    override val kind: String get() = "response"
+    override val ok: Boolean get() = true
+    override val capability: String get() = "photos"
+    override val op: String get() = "list"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "response")
+        put("id", id)
+        put("ok", true)
+        put("capability", "photos")
+        put("op", "list")
+        put("result", result.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosListResponse {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "ok", "capability", "op", "result")
+            o.constant(at, "kind", JsonPrimitive("response"))
+            o.constant(at, "ok", JsonPrimitive(true))
+            o.constant(at, "capability", JsonPrimitive("photos"))
+            o.constant(at, "op", JsonPrimitive("list"))
+            return PhotosListResponse(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                result = PhotoList.fromJson(o.field(at, "result"), "$at/result"),
+            )
+        }
+    }
+}
+
+data class PhotosGetResponse(
+    override val id: String,
+    val result: PhotoData,
+) : CapabilitySuccess {
+    override val kind: String get() = "response"
+    override val ok: Boolean get() = true
+    override val capability: String get() = "photos"
+    override val op: String get() = "get"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "response")
+        put("id", id)
+        put("ok", true)
+        put("capability", "photos")
+        put("op", "get")
+        put("result", result.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosGetResponse {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "ok", "capability", "op", "result")
+            o.constant(at, "kind", JsonPrimitive("response"))
+            o.constant(at, "ok", JsonPrimitive(true))
+            o.constant(at, "capability", JsonPrimitive("photos"))
+            o.constant(at, "op", JsonPrimitive("get"))
+            return PhotosGetResponse(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                result = PhotoData.fromJson(o.field(at, "result"), "$at/result"),
+            )
+        }
+    }
+}
+
+data class PhotosBeginResponse(
+    override val id: String,
+    val result: Empty,
+) : CapabilitySuccess {
+    override val kind: String get() = "response"
+    override val ok: Boolean get() = true
+    override val capability: String get() = "photos"
+    override val op: String get() = "begin"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "response")
+        put("id", id)
+        put("ok", true)
+        put("capability", "photos")
+        put("op", "begin")
+        put("result", result.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosBeginResponse {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "ok", "capability", "op", "result")
+            o.constant(at, "kind", JsonPrimitive("response"))
+            o.constant(at, "ok", JsonPrimitive(true))
+            o.constant(at, "capability", JsonPrimitive("photos"))
+            o.constant(at, "op", JsonPrimitive("begin"))
+            return PhotosBeginResponse(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                result = Empty.fromJson(o.field(at, "result"), "$at/result"),
+            )
+        }
+    }
+}
+
+data class PhotosPutResponse(
+    override val id: String,
+    val result: Empty,
+) : CapabilitySuccess {
+    override val kind: String get() = "response"
+    override val ok: Boolean get() = true
+    override val capability: String get() = "photos"
+    override val op: String get() = "put"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "response")
+        put("id", id)
+        put("ok", true)
+        put("capability", "photos")
+        put("op", "put")
+        put("result", result.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosPutResponse {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "ok", "capability", "op", "result")
+            o.constant(at, "kind", JsonPrimitive("response"))
+            o.constant(at, "ok", JsonPrimitive(true))
+            o.constant(at, "capability", JsonPrimitive("photos"))
+            o.constant(at, "op", JsonPrimitive("put"))
+            return PhotosPutResponse(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                result = Empty.fromJson(o.field(at, "result"), "$at/result"),
+            )
+        }
+    }
+}
+
+data class PhotosFinishResponse(
+    override val id: String,
+    val result: Photo,
+) : CapabilitySuccess {
+    override val kind: String get() = "response"
+    override val ok: Boolean get() = true
+    override val capability: String get() = "photos"
+    override val op: String get() = "finish"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "response")
+        put("id", id)
+        put("ok", true)
+        put("capability", "photos")
+        put("op", "finish")
+        put("result", result.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosFinishResponse {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "ok", "capability", "op", "result")
+            o.constant(at, "kind", JsonPrimitive("response"))
+            o.constant(at, "ok", JsonPrimitive(true))
+            o.constant(at, "capability", JsonPrimitive("photos"))
+            o.constant(at, "op", JsonPrimitive("finish"))
+            return PhotosFinishResponse(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                result = Photo.fromJson(o.field(at, "result"), "$at/result"),
+            )
+        }
+    }
+}
+
+data class PhotosSendResponse(
+    override val id: String,
+    val result: PhotoSent,
+) : CapabilitySuccess {
+    override val kind: String get() = "response"
+    override val ok: Boolean get() = true
+    override val capability: String get() = "photos"
+    override val op: String get() = "send"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "response")
+        put("id", id)
+        put("ok", true)
+        put("capability", "photos")
+        put("op", "send")
+        put("result", result.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosSendResponse {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "ok", "capability", "op", "result")
+            o.constant(at, "kind", JsonPrimitive("response"))
+            o.constant(at, "ok", JsonPrimitive(true))
+            o.constant(at, "capability", JsonPrimitive("photos"))
+            o.constant(at, "op", JsonPrimitive("send"))
+            return PhotosSendResponse(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                result = PhotoSent.fromJson(o.field(at, "result"), "$at/result"),
+            )
+        }
+    }
+}
+
 data class CapabilityFailure(
     override val id: String,
     val error: CapabilityFailureError,
@@ -1602,6 +2398,7 @@ sealed interface CapabilityEvent : CapabilityMessage {
                 JsonPrimitive("display") -> DisplayEvent.fromJson(o, at)
                 JsonPrimitive("speaker") -> SpeakerEvent.fromJson(o, at)
                 JsonPrimitive("settings") -> SettingsEvent.fromJson(o, at)
+                JsonPrimitive("photos") -> PhotosEvent.fromJson(o, at)
                 else -> throw ContractViolation(at, "must match exactly one schema in oneOf")
             }
         }
@@ -1755,6 +2552,32 @@ data class SettingsEvent(
             o.constant(at, "topic", JsonPrimitive("settings"))
             return SettingsEvent(
                 data = Setting.fromJson(o.field(at, "data"), "$at/data"),
+            )
+        }
+    }
+}
+
+/** A photo the mirror has just kept: from the phone remote, or from an app on the mirror. */
+data class PhotosEvent(
+    val data: Photo,
+) : CapabilityEvent {
+    override val kind: String get() = "event"
+    override val topic: String get() = "photos"
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "event")
+        put("topic", "photos")
+        put("data", data.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PhotosEvent {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "topic", "data")
+            o.constant(at, "kind", JsonPrimitive("event"))
+            o.constant(at, "topic", JsonPrimitive("photos"))
+            return PhotosEvent(
+                data = Photo.fromJson(o.field(at, "data"), "$at/data"),
             )
         }
     }
@@ -1943,7 +2766,194 @@ data class ControlSetting(
     }
 }
 
-/** The host's refusal. To a first hello, after which the host closes the socket: version, the hello is for this protocol but names another version number; bad-token, the hello's only fault is its pairing token, which is missing, malformed or wrong; invalid, any other hello that does not match ControlHello, for example another protocol, no version, or a token with another fault beside it. To input: not-paired, the socket has had no welcome. After welcome the host sends the remote nothing: a second hello closes the socket. */
+/** Remote to host, once paired: opens the upload of a photo from the phone (UploadStart, then ControlPhotoPut and ControlPhotoFinish). The host answers its end with ControlPhotoSaved or ControlPhotoRefused, and refuses the upload at the first piece it cannot take. */
+data class ControlPhotoBegin(
+    val start: UploadStart,
+) : ControlMessage {
+    override val kind: String get() = "photoBegin"
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "photoBegin")
+        put("start", start.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): ControlPhotoBegin {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "start")
+            o.constant(at, "kind", JsonPrimitive("photoBegin"))
+            return ControlPhotoBegin(
+                start = UploadStart.fromJson(o.field(at, "start"), "$at/start"),
+            )
+        }
+    }
+}
+
+/** Remote to host, once paired: the next piece of an open upload's JPEGs (UploadPart). */
+data class ControlPhotoPut(
+    val put: UploadPart,
+) : ControlMessage {
+    override val kind: String get() = "photoPut"
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "photoPut")
+        put("put", put.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): ControlPhotoPut {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "put")
+            o.constant(at, "kind", JsonPrimitive("photoPut"))
+            return ControlPhotoPut(
+                put = UploadPart.fromJson(o.field(at, "put"), "$at/put"),
+            )
+        }
+    }
+}
+
+/** Remote to host, once paired: ends an upload, whose photo the host then keeps. */
+data class ControlPhotoFinish(
+    /** An upload's id, which its sender chooses. One upload at a time is open on a socket. */
+    val upload: String,
+) : ControlMessage {
+    override val kind: String get() = "photoFinish"
+
+    init {
+        checkString(upload, "/upload", pattern = PHOTO_ID_PATTERN)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "photoFinish")
+        put("upload", upload)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): ControlPhotoFinish {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "upload")
+            o.constant(at, "kind", JsonPrimitive("photoFinish"))
+            return ControlPhotoFinish(
+                upload = checkString(o.field(at, "upload").string("$at/upload"), "$at/upload", pattern = PHOTO_ID_PATTERN),
+            )
+        }
+    }
+}
+
+/** Host to remote: the upload's photo is kept on the mirror. */
+data class ControlPhotoSaved(
+    /** An upload's id, which its sender chooses. One upload at a time is open on a socket. */
+    val upload: String,
+    val photo: Photo,
+) : ControlMessage {
+    override val kind: String get() = "photoSaved"
+
+    init {
+        checkString(upload, "/upload", pattern = PHOTO_ID_PATTERN)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "photoSaved")
+        put("upload", upload)
+        put("photo", photo.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): ControlPhotoSaved {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "upload", "photo")
+            o.constant(at, "kind", JsonPrimitive("photoSaved"))
+            return ControlPhotoSaved(
+                upload = checkString(o.field(at, "upload").string("$at/upload"), "$at/upload", pattern = PHOTO_ID_PATTERN),
+                photo = Photo.fromJson(o.field(at, "photo"), "$at/photo"),
+            )
+        }
+    }
+}
+
+/** Host to remote: the upload is dropped. invalid: a piece or the end does not fit what it opened with, or a JPEG does not start as one; busy: another upload is open on the socket; storage: the mirror could not keep the photo. The host says so once, and ignores what follows for that upload. */
+data class ControlPhotoRefused(
+    /** An upload's id, which its sender chooses. One upload at a time is open on a socket. */
+    val upload: String,
+    val reason: ControlPhotoRefusedReason,
+    /** Human-readable, for logs; a host shortens a longer one. */
+    val message: String,
+) : ControlMessage {
+    override val kind: String get() = "photoRefused"
+
+    init {
+        checkString(upload, "/upload", pattern = PHOTO_ID_PATTERN)
+        checkString(message, "/message", maxLength = 1024)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "photoRefused")
+        put("upload", upload)
+        put("reason", reason.json)
+        put("message", message)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): ControlPhotoRefused {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "upload", "reason", "message")
+            o.constant(at, "kind", JsonPrimitive("photoRefused"))
+            return ControlPhotoRefused(
+                upload = checkString(o.field(at, "upload").string("$at/upload"), "$at/upload", pattern = PHOTO_ID_PATTERN),
+                reason = ControlPhotoRefusedReason.fromJson(o.field(at, "reason"), "$at/reason"),
+                message = checkString(o.field(at, "message").string("$at/message"), "$at/message", maxLength = 1024),
+            )
+        }
+    }
+}
+
+enum class ControlPhotoRefusedReason(val json: String) {
+    INVALID("invalid"),
+    BUSY("busy"),
+    STORAGE("storage"),
+    ;
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): ControlPhotoRefusedReason {
+            val value = element.string(at)
+            return entries.firstOrNull { it.json == value }
+                ?: throw ContractViolation(at, "must be equal to one of the allowed values")
+        }
+    }
+}
+
+/** Host to remote: a photo the mirror sends to the phone (photos.send), whole. */
+data class ControlPhoto(
+    val photo: Photo,
+    /** The full JPEG, in base64: up to 6 MiB. */
+    val data: String,
+) : ControlMessage {
+    override val kind: String get() = "photo"
+
+    init {
+        checkString(data, "/data", maxLength = 8388608, pattern = PHOTO_DATA_DATA_PATTERN)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "photo")
+        put("photo", photo.toJson())
+        put("data", data)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): ControlPhoto {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "photo", "data")
+            o.constant(at, "kind", JsonPrimitive("photo"))
+            return ControlPhoto(
+                photo = Photo.fromJson(o.field(at, "photo"), "$at/photo"),
+                data = checkString(o.field(at, "data").string("$at/data"), "$at/data", maxLength = 8388608, pattern = PHOTO_DATA_DATA_PATTERN),
+            )
+        }
+    }
+}
+
+/** The host's refusal. To a first hello, after which the host closes the socket: version, the hello is for this protocol but names another version number; bad-token, the hello's only fault is its pairing token, which is missing, malformed or wrong; invalid, any other hello that does not match ControlHello, for example another protocol, no version, or a token with another fault beside it. To input: not-paired, the socket has had no welcome. After welcome the host sends the remote only the answers to its uploads (ControlPhotoSaved, ControlPhotoRefused) and the photos the mirror sends it (ControlPhoto): a second hello closes the socket. */
 data class ControlDenied(
     val reason: ControlDeniedReason,
 ) : ControlMessage {
@@ -1997,6 +3007,12 @@ sealed interface ControlMessage {
                 JsonPrimitive("welcome") -> Welcome.fromJson(o, at)
                 JsonPrimitive("denied") -> ControlDenied.fromJson(o, at)
                 JsonPrimitive("setting") -> ControlSetting.fromJson(o, at)
+                JsonPrimitive("photoBegin") -> ControlPhotoBegin.fromJson(o, at)
+                JsonPrimitive("photoPut") -> ControlPhotoPut.fromJson(o, at)
+                JsonPrimitive("photoFinish") -> ControlPhotoFinish.fromJson(o, at)
+                JsonPrimitive("photoSaved") -> ControlPhotoSaved.fromJson(o, at)
+                JsonPrimitive("photoRefused") -> ControlPhotoRefused.fromJson(o, at)
+                JsonPrimitive("photo") -> ControlPhoto.fromJson(o, at)
                 else -> throw ContractViolation(at, "must match exactly one schema in oneOf")
             }
         }
@@ -2070,6 +3086,17 @@ private fun JsonElement.boolean(at: String): Boolean {
 }
 
 private fun JsonElement.booleanOrNull(at: String): Boolean? = if (this is JsonNull) null else boolean(at)
+
+/** An array of at most [maxItems] items, each read by [read] with its own path. */
+private fun <T> JsonElement.listAt(at: String, maxItems: Int, read: (JsonElement, String) -> T): List<T> {
+    val array = this as? JsonArray ?: throw ContractViolation(at, "must be array")
+    checkItems(array, at, maxItems)
+    return array.mapIndexed { index, item -> read(item, "$at/$index") }
+}
+
+private fun checkItems(value: List<*>, at: String, maxItems: Int) {
+    if (value.size > maxItems) throw ContractViolation(at, "must NOT have more than $maxItems items")
+}
 
 /** Lengths count code points, as JSON Schema does. */
 private fun checkString(

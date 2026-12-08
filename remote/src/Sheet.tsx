@@ -1,7 +1,8 @@
 import { color, Icon, type IconName } from '@studio/ui'
-import { type CSSProperties, useState } from 'react'
+import { type CSSProperties, useRef, useState } from 'react'
 import { type LinkSent, linkForm } from './calendar-link.ts'
-import type { SetSetting } from './start.ts'
+import type { Mirror, SetSetting } from './start.ts'
+import { type Progress, preparePhoto, uploadStatus } from './upload.ts'
 
 /**
  * What the remote's "Studio Mirror" button opens: an iOS sheet with the two things that can only
@@ -83,13 +84,86 @@ const style = {
   },
 } satisfies Record<string, CSSProperties>
 
-function SheetRow({ icon, label }: { icon: IconName; label: string }) {
+function SheetRow({
+  icon,
+  label,
+  enabled = true,
+  onClick,
+}: {
+  icon: IconName
+  label: string
+  enabled?: boolean
+  onClick?: () => void
+}) {
   return (
-    <button type="button" style={style.row}>
-      <Icon name={icon} size={24} style={{ color: color.blue }} />
-      <span style={{ flex: 1, textAlign: 'left' }}>{label}</span>
+    <button type="button" style={style.row} disabled={!enabled} onClick={onClick}>
+      <Icon name={icon} size={24} style={{ color: enabled ? color.blue : color.tertiaryLabel }} />
+      <span
+        style={{ flex: 1, textAlign: 'left', color: enabled ? color.label : color.tertiaryLabel }}
+      >
+        {label}
+      </span>
       <Icon name="chevronRight" size={17} style={{ color: color.tertiaryLabel }} />
     </button>
+  )
+}
+
+/**
+ * Upload Photos: opens the phone's photo picker, then sends the photos chosen to the mirror one
+ * at a time, each prepared here (preparePhoto), and says how the batch stands.
+ */
+function UploadPhotos({
+  connected,
+  sendPhoto,
+}: {
+  connected: boolean
+  sendPhoto: Mirror['sendPhoto']
+}) {
+  const picker = useRef<HTMLInputElement>(null)
+  const [progress, setProgress] = useState<Progress | null>(null)
+  const sending = progress !== null && progress.kept + progress.failed < progress.total
+  const send = async (files: readonly File[]) => {
+    let kept = 0
+    let failed = 0
+    setProgress({ total: files.length, kept, failed })
+    for (const file of files) {
+      try {
+        await sendPhoto(await preparePhoto(file))
+        kept += 1
+      } catch (error) {
+        console.error(`${file.name} could not be sent to the mirror:`, error)
+        failed += 1
+      }
+      setProgress({ total: files.length, kept, failed })
+    }
+  }
+  const status = uploadStatus(progress)
+  return (
+    <>
+      <div style={style.group}>
+        <SheetRow
+          icon="upload"
+          label="Upload Photos"
+          enabled={connected && !sending}
+          onClick={() => picker.current?.click()}
+        />
+        <input
+          ref={picker}
+          aria-label="Photos to upload"
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(event) => {
+            const files = [...(event.target.files ?? [])]
+            // Cleared, so choosing the same photos again sends them again.
+            event.target.value = ''
+            if (files.length > 0) void send(files)
+          }}
+        />
+      </div>
+      {status === null ? null : <p style={style.footer}>{status}</p>}
+    </>
   )
 }
 
@@ -161,11 +235,13 @@ export function Sheet({
   onClose,
   connected = false,
   setSetting = () => undefined,
+  sendPhoto = () => Promise.reject(new Error('the remote is not connected to the mirror')),
 }: {
   onClose: () => void
-  /** Whether the mirror has welcomed the remote: only then can the calendar link be sent. */
+  /** Whether the mirror has welcomed the remote: only then can photos and the link be sent. */
   connected?: boolean
   setSetting?: SetSetting
+  sendPhoto?: Mirror['sendPhoto']
 }) {
   return (
     <>
@@ -179,9 +255,7 @@ export function Sheet({
           </button>
         </div>
         <div style={style.section}>PHOTOS</div>
-        <div style={style.group}>
-          <SheetRow icon="upload" label="Upload Photos" />
-        </div>
+        <UploadPhotos connected={connected} sendPhoto={sendPhoto} />
         <div style={style.section}>CALENDAR</div>
         <CalendarLink connected={connected} setSetting={setSetting} />
         <p style={style.footer}>

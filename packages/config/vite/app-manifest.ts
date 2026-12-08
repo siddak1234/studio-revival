@@ -4,6 +4,6 @@ export interface AppManifest {
   label: string
   shell?: boolean
   capabilities: Array<
-    'camera' | 'mic' | 'display' | 'storage' | 'speaker' | 'settings' | 'calendar'
+    'camera' | 'mic' | 'display' | 'storage' | 'speaker' | 'settings' | 'calendar' | 'photos'
   >
 }
