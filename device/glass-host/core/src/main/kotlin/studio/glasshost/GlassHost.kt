@@ -1,6 +1,7 @@
 package studio.glasshost
 
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import studio.glasshost.contract.CameraEvent
@@ -8,6 +9,8 @@ import studio.glasshost.contract.CameraRequestRequest
 import studio.glasshost.contract.CameraRequestResponse
 import studio.glasshost.contract.CameraStatusRequest
 import studio.glasshost.contract.CameraStatusResponse
+import studio.glasshost.contract.CapabilityDenied
+import studio.glasshost.contract.CapabilityDeniedReason
 import studio.glasshost.contract.CapabilityEvent
 import studio.glasshost.contract.CapabilityFailure
 import studio.glasshost.contract.CapabilityFailureError
@@ -28,11 +31,14 @@ import studio.glasshost.contract.DisplayInfoResponse
 import studio.glasshost.contract.DisplayKeepAwakeRequest
 import studio.glasshost.contract.DisplayKeepAwakeResponse
 import studio.glasshost.contract.Empty
+import studio.glasshost.contract.ErrorMessage
 import studio.glasshost.contract.MicEvent
 import studio.glasshost.contract.MicRequestRequest
 import studio.glasshost.contract.MicRequestResponse
 import studio.glasshost.contract.MicStatusRequest
 import studio.glasshost.contract.MicStatusResponse
+import studio.glasshost.contract.PairingToken
+import studio.glasshost.contract.RequestId
 import studio.glasshost.contract.SpeakerEvent
 import studio.glasshost.contract.SpeakerGetVolumeRequest
 import studio.glasshost.contract.SpeakerGetVolumeResponse
@@ -60,6 +66,10 @@ interface Connection<in M> {
  * while that message is still being read, because Java-WebSocket may report the close on another thread.
  */
 interface Session {
+    /**
+     * Handles one message. Throws if handling it fails, for example when a port or the app manifests
+     * throw; the transport then answers or closes the socket, as the mock host's does ([GlassServer]).
+     */
     fun receive(message: JsonElement)
 
     fun close()
@@ -106,12 +116,15 @@ class GlassHost(
             val decoded = try {
                 CapabilityMessage.fromJson(message)
             } catch (violation: ContractViolation) {
-                // A message the schema rejects is answered only if it carries an id an answer can echo.
-                val id = ((message as? JsonObject)?.get("id") as? JsonPrimitive)?.takeIf { it.isString }?.content
-                if (id != null && id.length in 1..64) {
-                    fail(id, CapabilityFailureErrorCode.INVALID, violation.message ?: "invalid")
+                val m = message as? JsonObject
+                if (m != null && m["kind"].isText("hello")) {
+                    // A hello the schema rejects is refused, and its socket closed (glass.schema.json, CapabilityDenied).
+                    connection.send(CapabilityDenied(capabilityRefusal(m)))
+                    return end()
                 }
-                return
+                // Of the other messages the schema rejects, only a request is answered, if its id can be echoed.
+                val id = idToAnswer(message) ?: return
+                return fail(id, CapabilityFailureErrorCode.INVALID, violation.message ?: "invalid")
             }
             when (decoded) {
                 is CapabilityHello -> hello(decoded)
@@ -125,15 +138,19 @@ class GlassHost(
             uis.remove(this)
         }
 
+        /** Sends this socket no more events, and closes it. */
+        private fun end() {
+            uis.remove(this)
+            connection.close()
+        }
+
         private fun hello(hello: CapabilityHello) {
-            if (app != null) {
-                // One socket speaks for one app (glass.schema.json, CapabilityHello).
-                uis.remove(this)
-                connection.close()
-                return
-            }
+            // One socket speaks for one app (glass.schema.json, CapabilityHello).
+            if (app != null) return end()
+            // Read before the socket takes the app: a hello whose manifests fail leaves it without one, as in the mock.
+            val manifest = manifests.all().firstOrNull { it.id == hello.app }
             app = hello.app
-            allowed = manifests.all().firstOrNull { it.id == hello.app }?.capabilities ?: emptySet()
+            allowed = manifest?.capabilities ?: emptySet()
             uis[this] = allowed
             connection.send(Welcome)
         }
@@ -154,21 +171,13 @@ class GlassHost(
                     "$app's manifest does not list ${request.capability}",
                 )
             }
-            val response = try {
-                handle(request)
-            } catch (e: Exception) {
-                // A port failed, or answered with a value the contract does not allow.
-                return fail(
-                    request.id,
-                    CapabilityFailureErrorCode.INTERNAL,
-                    "glass-host could not answer ${request.capability}.${request.op}",
-                )
-            }
-            connection.send(response)
+            // A port that fails, or answers with a value the contract does not allow, throws here;
+            // the transport answers the request with internal (GlassServer), as the mock's does.
+            connection.send(handle(request))
         }
 
         private fun fail(id: String, code: CapabilityFailureErrorCode, message: String) {
-            connection.send(CapabilityFailure(id, CapabilityFailureError(code, message)))
+            connection.send(CapabilityFailure(id, CapabilityFailureError(code, withinLimit(message))))
         }
     }
 
@@ -216,18 +225,18 @@ class GlassHost(
             val decoded = try {
                 ControlMessage.fromJson(message)
             } catch (violation: ContractViolation) {
-                // A hello the schema rejects is taken to speak another version of the protocol.
+                // A hello the schema rejects is refused, and its socket closed (glass.schema.json, ControlDenied).
                 val m = message as? JsonObject
-                if (m != null && m["kind"].isText("hello") && m["protocol"].isText("control")) {
-                    connection.send(ControlDenied(ControlDeniedReason.VERSION))
-                }
+                if (m != null && m["kind"].isText("hello")) refuse(controlRefusal(m))
                 return
             }
             when (decoded) {
                 is ControlHello -> {
-                    paired = pairing.accepts(decoded.pairingToken)
-                    connection.send(if (paired) Welcome else ControlDenied(ControlDeniedReason.BAD_TOKEN))
+                    if (!pairing.accepts(decoded.pairingToken)) return refuse(ControlDeniedReason.BAD_TOKEN)
+                    paired = true
+                    connection.send(Welcome)
                 }
+                // Input before a welcome is refused, and the socket kept open.
                 is ControlInputMessage ->
                     if (paired) {
                         broadcast(ControlEvent(decoded.input))
@@ -241,8 +250,73 @@ class GlassHost(
         override fun close() {
             closed = true
         }
+
+        private fun refuse(reason: ControlDeniedReason) {
+            connection.send(ControlDenied(reason))
+            connection.close()
+        }
+    }
+}
+
+/**
+ * The id an answer to a Capability API message the host cannot handle echoes: a request's id, if
+ * the contract would accept it as one. Any other message gets no answer, whatever id it carries
+ * (glass.schema.json, CapabilityMessage), as in the mock host and its transport.
+ */
+internal fun idToAnswer(message: JsonElement): String? {
+    val request = message as? JsonObject ?: return null
+    if (!request["kind"].isText("request")) return null
+    val id = request["id"] ?: return null
+    return try {
+        RequestId.fromJson(id)
+    } catch (violation: ContractViolation) {
+        null
+    }
+}
+
+/**
+ * A failure's message, shortened to the contract's limit (ErrorMessage), in characters as JSON
+ * Schema counts them: as the mock host's `withinLimit`, the first 1,023 and an ellipsis.
+ */
+internal fun withinLimit(message: String): String {
+    val limit = ErrorMessage.MAX_LENGTH
+    if (message.codePointCount(0, message.length) <= limit) return message
+    return message.substring(0, message.offsetByCodePoints(0, limit - 1)) + "…"
+}
+
+/** Why a Capability API hello the schema rejects is refused: `version` only for this protocol at another version number. */
+private fun capabilityRefusal(hello: JsonObject): CapabilityDeniedReason =
+    if (hello["protocol"].isText("capability") && hello["version"].isOtherVersion()) {
+        CapabilityDeniedReason.VERSION
+    } else {
+        CapabilityDeniedReason.INVALID
+    }
+
+/** Why a Control protocol hello the schema rejects is refused, decided in the mock host's order. */
+private fun controlRefusal(hello: JsonObject): ControlDeniedReason = when {
+    !hello["protocol"].isText("control") -> ControlDeniedReason.INVALID
+    hello["version"].isOtherVersion() -> ControlDeniedReason.VERSION
+    hello["version"].jsonNumber() != 1.0 -> ControlDeniedReason.INVALID
+    hello["pairingToken"].isPairingToken() -> ControlDeniedReason.INVALID
+    else -> ControlDeniedReason.BAD_TOKEN
+}
+
+private fun JsonElement?.isPairingToken(): Boolean {
+    if (this == null) return false
+    return try {
+        PairingToken.fromJson(this)
+        true
+    } catch (violation: ContractViolation) {
+        false
     }
 }
 
 private fun JsonElement?.isText(value: String): Boolean =
     this is JsonPrimitive && isString && content == value
+
+/** This value as JavaScript holds a number `JSON.parse` read, a double; null when it is not a number. */
+private fun JsonElement?.jsonNumber(): Double? =
+    if (this is JsonPrimitive && this !is JsonNull && !isString) content.toDoubleOrNull() else null
+
+/** Whether a hello's version is a number other than 1 (the mock host's `otherVersion`). */
+private fun JsonElement?.isOtherVersion(): Boolean = jsonNumber().let { it != null && it != 1.0 }

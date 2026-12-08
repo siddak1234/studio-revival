@@ -1,5 +1,6 @@
 package studio.glasshost
 
+import kotlinx.serialization.json.JsonElement
 import org.java_websocket.WebSocket
 import org.java_websocket.WebSocketImpl
 import org.java_websocket.drafts.Draft
@@ -13,13 +14,15 @@ import org.java_websocket.framing.Framedata
 import org.java_websocket.handshake.ClientHandshake
 import org.java_websocket.handshake.ServerHandshakeBuilder
 import org.java_websocket.server.WebSocketServer
+import studio.glasshost.contract.CapabilityFailure
+import studio.glasshost.contract.CapabilityFailureError
+import studio.glasshost.contract.CapabilityFailureErrorCode
 import studio.glasshost.contract.CapabilityMessage
 import studio.glasshost.contract.ControlMessage
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -36,34 +39,50 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the trusted LAN, p. 18). Each listener serves only its own path.
  *
  * Messages are handled as the mock host's transport handles them (tooling/preview/mock/plugin.ts):
- * text `JSON.parse` would reject is dropped, a binary message is read as UTF-8 text, and a message
- * over the listener's limit closes the socket with 1009. The limits are set from the contracts
- * ([UI_MESSAGE_LIMIT], [REMOTE_MESSAGE_LIMIT]), not from `ws`'s 100 MiB, because Java-WebSocket
- * reserves a frame's whole announced length as soon as its header arrives. Every call into [host]
- * runs on one thread, each socket's messages in the order they arrive; a socket's close can reach
- * the host before a message that was still being read, which the host then ignores ([Session]).
+ * text `JSON.parse` would reject is dropped; a binary message closes the socket with 1003, after the
+ * messages before it; a message whose handling fails closes only its socket, with 1011, unless it is
+ * a request at `/ui` with a usable id, which is answered with `internal`; and a message over the
+ * listener's limit closes the socket with 1009. The limits are set from the contracts
+ * ([UI_MESSAGE_LIMIT], [REMOTE_MESSAGE_LIMIT]), not taken from the mock's 1 MiB for both, because
+ * Java-WebSocket reserves a frame's whole announced length as soon as its header arrives. Every call
+ * into the host runs on one thread, each socket's messages in the order they arrive; a socket's close
+ * can reach the host before a message that was still being read, which the host then ignores ([Session]).
  *
  * Port 0 picks a free port; [uiPort] and [remotePort] report the ports bound. [onFailure] is called,
  * on a library thread, when a listener stops serving after [start] for any reason but [stop]:
  * Java-WebSocket stops a listener for good after a fatal error in one of its threads, such as
  * running out of memory. The other listener keeps serving.
+ *
+ * The internal constructor takes each listener's limit and its sessions' source, so that the tests
+ * can serve sessions that fail, or a limit the library cannot reserve.
  */
 class GlassServer internal constructor(
-    private val host: GlassHost,
     uiPort: Int,
     remoteAddress: InetAddress,
     remotePort: Int,
     private val onFailure: (IOException) -> Unit,
     uiMessageLimit: Int,
     remoteMessageLimit: Int,
+    connectUi: (Connection<CapabilityMessage>) -> Session,
+    connectRemote: (Connection<ControlMessage>) -> Session,
 ) {
+    /** Serves [host]: each socket at `/ui` and `/remote` gets its [Session]. */
     constructor(
         host: GlassHost,
         uiPort: Int,
         remoteAddress: InetAddress,
         remotePort: Int,
         onFailure: (IOException) -> Unit,
-    ) : this(host, uiPort, remoteAddress, remotePort, onFailure, UI_MESSAGE_LIMIT, REMOTE_MESSAGE_LIMIT)
+    ) : this(
+        uiPort,
+        remoteAddress,
+        remotePort,
+        onFailure,
+        UI_MESSAGE_LIMIT,
+        REMOTE_MESSAGE_LIMIT,
+        host::connectUi,
+        host::connectRemote,
+    )
 
     private val hostThread: ExecutorService = Executors.newSingleThreadExecutor { task ->
         Thread(task, "glass-host")
@@ -73,14 +92,21 @@ class GlassServer internal constructor(
         "/ui",
         uiMessageLimit,
         encode = { it.toJson().toString() },
-        connect = host::connectUi,
+        connect = connectUi,
+        // A request is answered, as the contract answers requests; anything else closes its socket.
+        answerFailure = { message ->
+            idToAnswer(message)?.let { id ->
+                CapabilityFailure(id, CapabilityFailureError(CapabilityFailureErrorCode.INTERNAL, "glass-host failed"))
+            }
+        },
     )
     private val remoteListener = Listener<ControlMessage>(
         InetSocketAddress(remoteAddress, remotePort),
         "/remote",
         remoteMessageLimit,
         encode = { it.toJson().toString() },
-        connect = host::connectRemote,
+        connect = connectRemote,
+        answerFailure = { null },
     )
 
     val uiPort: Int get() = uiListener.port
@@ -119,7 +145,7 @@ class GlassServer internal constructor(
                 try {
                     task()
                 } catch (e: Exception) {
-                    // One message's failure must not stop the host; the message is dropped.
+                    // No failure may stop the host thread; a message's own is handled where it is read.
                 }
             }
         } catch (e: RejectedExecutionException) {
@@ -147,12 +173,17 @@ class GlassServer internal constructor(
         override fun close() = socket.close()
     }
 
+    /**
+     * One listening socket. [answerFailure] gives the answer to a message whose handling failed, or
+     * null to close its socket with 1011 instead.
+     */
     private inner class Listener<M>(
         address: InetSocketAddress,
         private val path: String,
         limit: Int,
         private val encode: (M) -> String,
         private val connect: (Connection<M>) -> Session,
+        private val answerFailure: (JsonElement) -> M?,
     ) : WebSocketServer(address, listOf<Draft>(MessageLimit(limit))) {
         val started = CountDownLatch(1)
 
@@ -206,8 +237,15 @@ class GlassServer internal constructor(
 
         override fun onMessage(conn: WebSocket, message: String) = received(conn, message)
 
-        override fun onMessage(conn: WebSocket, message: ByteBuffer) =
-            received(conn, StandardCharsets.UTF_8.decode(message).toString())
+        /**
+         * The contract carries JSON in text frames only (glass.schema.json), so a binary message
+         * closes its socket with 1003. The close waits on the host thread behind the messages that
+         * came before it, so they are answered first, as the mock's transport answers them.
+         */
+        override fun onMessage(conn: WebSocket, message: ByteBuffer) {
+            if (!links.containsKey(conn)) return
+            onHostThread { conn.close(CloseFrame.REFUSE, "text frames only") }
+        }
 
         override fun onClose(conn: WebSocket, code: Int, reason: String?, remote: Boolean) {
             val link = links.remove(conn) ?: return
@@ -225,23 +263,36 @@ class GlassServer internal constructor(
         private fun received(conn: WebSocket, text: String) {
             val link = links[conn] ?: return
             val message = JsonText.parse(text) ?: return
-            onHostThread { link.session?.receive(message) }
+            onHostThread {
+                try {
+                    link.session?.receive(message)
+                } catch (e: Exception) {
+                    // A failure ends only this socket, or answers this message if it can be answered.
+                    val answer = answerFailure(message)
+                    if (answer != null) {
+                        link.send(answer)
+                    } else {
+                        conn.close(CloseFrame.UNEXPECTED_CONDITION, "glass-host error")
+                    }
+                }
+            }
         }
     }
 
     internal companion object {
         /**
-         * The largest message `/ui` reads: 1 MiB. Counting only what the schema bounds, with the app
-         * id `clock` and every character of every string written as a `\u` escape (12 bytes for one
-         * outside the Basic Multilingual Plane), the Capability API's largest message, a storage.set
-         * with a 65,536-character value, is 788,346 bytes; the limit is that rounded up to a power of
-         * two (README.md, choice 11).
+         * The largest message `/ui` reads: 1 MiB. Counting only what the schema bounds, with every
+         * string at its maximum length and every character of it written as a `\u` escape (12 bytes
+         * for one outside the Basic Multilingual Plane), the Capability API's largest message, a
+         * storage.set with a 64-character app id and a 65,536-character value, is 788,700 bytes; the
+         * limit is that rounded up to a power of two (README.md, choice 11).
          */
         const val UI_MESSAGE_LIMIT = 1 shl 20
 
         /**
          * The largest message `/remote` reads: 4 KiB, the Control protocol's largest message counted
-         * the same way, a hello with a 256-character pairing token (3,354 bytes), rounded up.
+         * the same way, a hello with a 256-character pairing token (PairingToken; 3,354 bytes),
+         * rounded up.
          */
         const val REMOTE_MESSAGE_LIMIT = 1 shl 12
 
@@ -250,8 +301,8 @@ class GlassServer internal constructor(
 
         /**
          * The path of a request target: the target up to its query or fragment. For any target a
-         * browser sends, that is the mock's `new URL(request.url, 'http://localhost').pathname`.
-         * Unlike it, dot segments (`/x/../ui`) and a full URL (`http://host/ui`) are not resolved.
+         * browser sends, that is the path the mock reads, `new URL("http://localhost" + target)`'s.
+         * Unlike it, dot segments (`/x/../ui`) are not resolved.
          */
         fun pathOf(target: String): String {
             val end = target.indexOfFirst { it == '?' || it == '#' }

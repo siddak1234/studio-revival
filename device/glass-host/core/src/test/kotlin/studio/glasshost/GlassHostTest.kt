@@ -3,6 +3,7 @@ package studio.glasshost
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import studio.glasshost.contract.CapabilityMessage
 import studio.glasshost.contract.ControlMessage
@@ -16,9 +17,12 @@ import studio.glasshost.contract.ControlMessage
 class GlassHostTest {
     private val host = GlassHost(AppManifests { TEST_MANIFESTS }, PairingCheck { it == DEV_PAIRING_TOKEN }, fakePorts())
 
-    /** A connection that keeps what the host sends it. */
+    /** A connection that keeps what the host sends it, and counts the closes it asks for. */
     private class Recorder<M>(private val side: Side, private val encode: (M) -> JsonObject) : Connection<M> {
         val sent = ArrayList<JsonObject>()
+
+        var closes = 0
+            private set
 
         override fun send(message: M) {
             val json = encode(message)
@@ -26,7 +30,9 @@ class GlassHostTest {
             sent.add(json)
         }
 
-        override fun close() = Unit
+        override fun close() {
+            closes++
+        }
     }
 
     private fun ui() = Recorder<CapabilityMessage>(Side.UI) { it.toJson() }
@@ -69,7 +75,53 @@ class GlassHostTest {
     }
 
     @Test
-    fun `answers invalid to an integer past 32 bits, which the schema allows (README, choice 6)`() {
+    fun `stops sending a UI socket events as soon as it refuses that socket's next hello`() {
+        // The transport reports the close later (Session.close); events in between must not reach the socket.
+        val refused = ui()
+        val session = host.connectUi(refused)
+        session.deliver(Side.UI, hello("calendar"))
+        session.deliver(Side.UI, """{"kind":"hello","protocol":"capability","version":2,"app":"calendar"}""")
+        val remote = host.connectRemote(remote())
+        remote.deliver(Side.REMOTE, REMOTE_HELLO)
+        remote.deliver(Side.REMOTE, """{"kind":"input","input":{"action":"home"}}""")
+        assertEquals(listOf(WELCOME, json("""{"kind":"denied","reason":"version"}""")), refused.sent)
+        assertEquals(1, refused.closes)
+    }
+
+    @Test
+    fun `leaves a UI socket without an app when the manifests fail at its hello, as the mock does`() {
+        var failing = true
+        val midEdit = GlassHost(
+            AppManifests { if (failing) error("a manifest saved mid-edit") else TEST_MANIFESTS },
+            PairingCheck { it == DEV_PAIRING_TOKEN },
+            fakePorts(),
+        )
+        val ui = ui()
+        val session = midEdit.connectUi(ui)
+        assertThrows(IllegalStateException::class.java) { session.deliver(Side.UI, hello("clock")) }
+        failing = false
+        // GlassServer closes the socket with 1011; a hello read behind the failed one is still its first.
+        session.deliver(Side.UI, hello("clock"))
+        assertEquals(listOf(WELCOME), ui.sent)
+        assertEquals(0, ui.closes)
+    }
+
+    @Test
+    fun `relays input read behind a paired remote's refused hello, as the mock does (README, choice 15)`() {
+        val ui = ui()
+        host.connectUi(ui).deliver(Side.UI, hello("calendar"))
+        val remote = remote()
+        val session = host.connectRemote(remote)
+        session.deliver(Side.REMOTE, REMOTE_HELLO)
+        session.deliver(Side.REMOTE, """{"kind":"hello","protocol":"control","version":1,"pairingToken":"wrong"}""")
+        session.deliver(Side.REMOTE, """{"kind":"input","input":{"action":"up"}}""")
+        assertEquals(listOf(WELCOME, json("""{"kind":"denied","reason":"bad-token"}""")), remote.sent)
+        assertEquals(1, remote.closes)
+        assertEquals(listOf(WELCOME, event("control", """{"action":"up"}""")), ui.sent)
+    }
+
+    @Test
+    fun `refuses an integer past 32 bits, which the schema allows, yet ignores its message as the mock does (README, choice 6)`() {
         val ui = ui()
         val session = host.connectUi(ui)
         session.deliver(Side.UI, hello("clock"))
@@ -77,9 +129,9 @@ class GlassHostTest {
         val text = """{"kind":"response","id":"r1","ok":true,"capability":"display","op":"info","result":$result}"""
         assertEquals(emptyList<String>(), Side.UI.errors(text))
         assertFalse(Side.UI.accepts(text))
+        // Only a response carries an integer, and the host answers only requests: the mock ignores it too.
         session.receive(JsonText.parse(text)!!)
-        assertEquals(2, ui.sent.size)
-        assertEquals("invalid", failureCode("r1", ui.sent.last()))
+        assertEquals(listOf(WELCOME), ui.sent)
     }
 
     private companion object {

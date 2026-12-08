@@ -1,5 +1,7 @@
 package studio.glasshost
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -105,11 +107,19 @@ class GlassServerTest {
     }
 
     @Test
-    fun `reads a binary message as UTF-8 text, as the mock's transport does`() {
-        val h = start()
+    fun `closes a binary frame's socket with 1003 only after answering the messages before it`() {
+        // A slow hello keeps the host thread busy while the binary frame behind it arrives.
+        val h = start(
+            AppManifests {
+                Thread.sleep(200)
+                TEST_MANIFESTS
+            },
+        )
         val socket = h.connect(Side.UI)
+        socket.send("""{"kind":"hello","protocol":"capability","version":1,"app":"clock"}""")
         socket.sendBinary("""{"kind":"hello","protocol":"capability","version":1,"app":"clock"}""")
-        assertEquals(json("""{"kind":"welcome","version":1}"""), socket.next())
+        assertEquals(WELCOME, socket.next())
+        assertEquals(1003, socket.awaitClose())
     }
 
     @Test
@@ -133,10 +143,34 @@ class GlassServerTest {
         socket.send("""{"kind":"request","id":"${"x".repeat(65)}","app":"clock","capability":"camera","op":"status"}""")
         socket.send("""{"kind":"request","id":7,"app":"clock","capability":"camera","op":"status"}""")
         socket.send("""["kind","request"]""")
-        // 40 emoji: 40 characters to the schema, 80 to the mock's `id.length`, which it checks.
-        val emoji = "😀".repeat(40)
+        // 65 emoji: 65 characters to the schema, one more than a RequestId has.
+        val emoji = "😀".repeat(65)
         socket.send("""{"kind":"request","id":"$emoji","app":"clock","capability":"camera","op":"keepAwake"}""")
         assertEquals(emptyList<Any>(), socket.drain())
+    }
+
+    @Test
+    fun `answers invalid to a message whose id has 64 characters, counted as the schema counts them`() {
+        val h = start()
+        val socket = h.ui("clock")
+        // 64 emoji: 64 characters to the schema and to the mock's ajv, though 128 UTF-16 units.
+        val id = "😀".repeat(64)
+        socket.send("""{"kind":"request","id":"$id","app":"clock","capability":"camera","op":"keepAwake"}""")
+        assertEquals("invalid", failureCode(id, socket.next()))
+    }
+
+    @Test
+    fun `answers invalid with its message cut to the contract's limit, however long the reason`() {
+        val h = start()
+        val socket = h.ui("clock")
+        // The reason names the extra property, so it runs past ErrorMessage's 1,024 characters.
+        val key = "😀".repeat(5_000)
+        socket.send("""{"kind":"request","id":"1","app":"clock","capability":"camera","op":"status","$key":1}""")
+        val answer = socket.next()
+        assertEquals("invalid", failureCode("1", answer))
+        val message = ((answer.getValue("error") as JsonObject).getValue("message") as JsonPrimitive).content
+        assertEquals(1_024, message.codePointCount(0, message.length))
+        assertTrue(message.endsWith("😀…"), message.takeLast(8))
     }
 
     @Test
@@ -145,6 +179,35 @@ class GlassServerTest {
         val socket = h.ui("calendar")
         socket.send("""{"kind":"hello","protocol":"capability","version":1,"app":"calendar"}""")
         assertEquals(1000, socket.awaitClose())
+    }
+
+    @Test
+    fun `refuses a remote hello without a version number as invalid, before looking at its token`() {
+        val h = start()
+        for (hello in listOf(
+            """{"kind":"hello","protocol":"control","pairingToken":""}""",
+            """{"kind":"hello","protocol":"control","version":"1"}""",
+            """{"kind":"hello","protocol":"control","version":null,"pairingToken":123}""",
+        )) {
+            val socket = h.connect(Side.REMOTE)
+            socket.send(hello)
+            assertEquals(json("""{"kind":"denied","reason":"invalid"}"""), socket.next(), hello)
+            socket.awaitClose()
+        }
+    }
+
+    @Test
+    fun `closes a refused hello's socket with a close frame, on either path`() {
+        val h = start()
+        val ui = h.connect(Side.UI)
+        // A hello that carries an id is refused as a hello; only a request is answered by id.
+        ui.send("""{"kind":"hello","id":"1","protocol":"capability","version":1,"app":"clock"}""")
+        assertEquals(json("""{"kind":"denied","reason":"invalid"}"""), ui.next())
+        assertEquals(1000, ui.awaitClose())
+        val remote = h.connect(Side.REMOTE)
+        remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"wrong"}""")
+        assertEquals(json("""{"kind":"denied","reason":"bad-token"}"""), remote.next())
+        assertEquals(1000, remote.awaitClose())
     }
 
     @Test
@@ -163,22 +226,6 @@ class GlassServerTest {
         socket.send("""{"kind":"event","topic":"speaker","data":{"level":0.5}}""")
         socket.send("""{"kind":"response","id":"1","ok":false,"error":{"code":"denied","message":"no"}}""")
         assertEquals(emptyList<Any>(), socket.drain())
-    }
-
-    @Test
-    fun `reads the manifests at each hello`() {
-        var manifests = listOf(AppManifest("clock", emptySet()))
-        val h = start(AppManifests { manifests })
-        val before = h.ui("clock")
-        manifests = listOf(AppManifest("clock", setOf("display")))
-        val after = h.ui("clock")
-        before.send(request("1", "clock", "display", "info"))
-        assertEquals("denied", failureCode("1", before.next()))
-        after.send(request("1", "clock", "display", "info"))
-        assertEquals(
-            success("1", "display", "info", """{"width":1080,"height":1920,"density":null,"orientation":"portrait"}"""),
-            after.next(),
-        )
     }
 
     @Test
@@ -218,21 +265,35 @@ class GlassServerTest {
     }
 
     @Test
-    fun `checks the token again at a remote's next hello`() {
+    fun `checks the token again at a remote's next hello, and closes the socket on a wrong one`() {
         val h = start()
         val ui = h.ui("calendar")
         val remote = h.remote()
-        remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"wrong"}""")
-        assertEquals(json("""{"kind":"denied","reason":"bad-token"}"""), remote.next())
-        remote.send("""{"kind":"input","input":{"action":"up"}}""")
-        assertEquals(json("""{"kind":"denied","reason":"not-paired"}"""), remote.next())
+        remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
+        assertEquals(WELCOME, remote.next())
         remote.send("""{"kind":"welcome","version":1}""")
         remote.send("""{"kind":"denied","reason":"version"}""")
-        assertEquals(emptyList<Any>(), remote.drain() + ui.drain())
+        remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"wrong"}""")
+        assertEquals(json("""{"kind":"denied","reason":"bad-token"}"""), remote.next())
+        remote.awaitClose()
+        assertEquals(emptyList<Any>(), remote.drain(quietMillis = 0) + ui.drain())
     }
 
     @Test
-    fun `keeps a message whose handling throws inside the host thread, and keeps serving`() {
+    fun `answers input before pairing with not-paired, and keeps the socket open`() {
+        val h = start()
+        val ui = h.ui("calendar")
+        val remote = h.connect(Side.REMOTE)
+        remote.send("""{"kind":"input","input":{"action":"up"}}""")
+        assertEquals(json("""{"kind":"denied","reason":"not-paired"}"""), remote.next())
+        remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
+        assertEquals(WELCOME, remote.next())
+        remote.send("""{"kind":"input","input":{"action":"down"}}""")
+        assertEquals(event("control", """{"action":"down"}"""), ui.next())
+    }
+
+    @Test
+    fun `closes only the socket whose message fails, with 1011, and keeps the failure inside the host thread`() {
         // On Android an exception that escapes a thread ends the app, so none may escape the host's.
         val escaped = Collections.synchronizedList(ArrayList<Throwable>())
         val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -247,12 +308,23 @@ class GlassServerTest {
         )
         try {
             server.start()
+            val paired = TestSocket.connect(Side.REMOTE, server.remotePort)
+            paired.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
+            assertEquals(WELCOME, paired.next())
+            val failed = TestSocket.connect(Side.REMOTE, server.remotePort)
+            failed.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"boom"}""")
+            assertEquals(1011, failed.awaitClose())
+            failed.checkContract()
+            // The other socket, and the server, keep serving.
+            paired.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
+            assertEquals(WELCOME, paired.next())
             val remote = TestSocket.connect(Side.REMOTE, server.remotePort)
-            remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"boom"}""")
             remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
-            assertEquals(json("""{"kind":"welcome","version":1}"""), remote.next())
+            assertEquals(WELCOME, remote.next())
             remote.checkContract()
+            paired.checkContract()
             remote.close()
+            paired.close()
         } finally {
             server.stop()
             Thread.setDefaultUncaughtExceptionHandler(previous)
@@ -282,11 +354,11 @@ class GlassServerTest {
     ) {
         val h = start()
         // Java-WebSocket reserves a frame's announced length when its header arrives, so before the
-        // limits a few headers announcing the mock's 100 MiB filled the heap and stopped the listener.
-        val headers = minOf(Runtime.getRuntime().maxMemory() / MOCK_LIMIT + 2, 100L)
+        // limits a few headers announcing `ws`'s default 100 MiB filled the heap and stopped the listener.
+        val headers = minOf(Runtime.getRuntime().maxMemory() / WS_DEFAULT_LIMIT + 2, 100L)
         repeat(headers.toInt()) {
             RawSocket.open(side, h.port(side)).use { socket ->
-                socket.frame(RawSocket.TEXT, ByteArray(0), announced = MOCK_LIMIT)
+                socket.frame(RawSocket.TEXT, ByteArray(0), announced = WS_DEFAULT_LIMIT)
                 assertEquals(1009, socket.closeCode())
             }
         }
@@ -323,8 +395,11 @@ class GlassServerTest {
     @Test
     fun `reads the largest message each contract bounds, with every character escaped`() {
         val emoji = "😀"
+        // An app id's characters are ASCII (AppId's pattern), so each is one escape.
+        val app = "a".repeat(64)
         // Each string is at the schema's maximum: one character more breaks the contract.
         assertNotEquals(emptyList<String>(), Side.UI.errors(request(emoji.repeat(65), "clock", "camera", "status")))
+        assertNotEquals(emptyList<String>(), Side.UI.errors(request("1", app + "a", "camera", "status")))
         assertNotEquals(emptyList<String>(), Side.UI.errors(request("1", "clock", "storage", "get", """{"key":"${"k".repeat(129)}"}""")))
         assertNotEquals(
             emptyList<String>(),
@@ -339,21 +414,21 @@ class GlassServerTest {
             mapOf(
                 "kind" to "request",
                 "id" to id,
-                "app" to "clock",
+                "app" to app,
                 "capability" to "storage",
                 "op" to "set",
                 "args" to mapOf("key" to "k".repeat(128), "value" to emoji.repeat(65_536)),
             ),
         )
         // The sizes GlassServer's limits are set from.
-        assertEquals(788_346, set.toByteArray(Charsets.UTF_8).size)
+        assertEquals(788_700, set.toByteArray(Charsets.UTF_8).size)
         val hello = escapedJson(
             mapOf("kind" to "hello", "protocol" to "control", "version" to 1, "pairingToken" to emoji.repeat(256)),
         )
         assertEquals(3_354, hello.toByteArray(Charsets.UTF_8).size)
-        val h = start()
+        val h = start(AppManifests { TEST_MANIFESTS + AppManifest(app, setOf("storage")) })
         RawSocket.open(Side.UI, h.server.uiPort).use { socket ->
-            socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "capability", "version" to 1, "app" to "clock")))
+            socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "capability", "version" to 1, "app" to app)))
             assertEquals(WELCOME, socket.next())
             socket.send(set)
             assertEquals(success(id, "storage", "set", "{}"), socket.next())
@@ -370,14 +445,16 @@ class GlassServerTest {
         val announced = Int.MAX_VALUE - 64L
         assumeTrue(Runtime.getRuntime().maxMemory() < announced, "the test heap could hold the frame")
         val failures = LinkedBlockingQueue<IOException>()
+        val host = GlassHost(AppManifests { TEST_MANIFESTS }, PairingCheck { it == DEV_PAIRING_TOKEN }, fakePorts())
         val server = GlassServer(
-            GlassHost(AppManifests { TEST_MANIFESTS }, PairingCheck { it == DEV_PAIRING_TOKEN }, fakePorts()),
             uiPort = 0,
             remoteAddress = IPV4_LOOPBACK,
             remotePort = 0,
             onFailure = { failures.add(it) },
             uiMessageLimit = GlassServer.UI_MESSAGE_LIMIT,
             remoteMessageLimit = Int.MAX_VALUE,
+            connectUi = host::connectUi,
+            connectRemote = host::connectRemote,
         )
         try {
             server.start()
@@ -431,8 +508,8 @@ class GlassServerTest {
     }
 
     private companion object {
-        /** The mock's limit: `ws`'s default `maxPayload`. */
-        const val MOCK_LIMIT = 100L * 1024 * 1024
+        /** `ws`'s default `maxPayload`, the mock's limit until it set its own 512 KiB. */
+        const val WS_DEFAULT_LIMIT = 100L * 1024 * 1024
 
         val WELCOME = json("""{"kind":"welcome","version":1}""")
 

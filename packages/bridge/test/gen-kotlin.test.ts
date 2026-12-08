@@ -16,6 +16,14 @@ const objectWith = (property: Record<string, unknown>) => ({
   properties: { a: property },
 })
 
+/** The lines of one top-level Kotlin declaration, from the line that starts it to its closing brace. */
+function declaration(kotlin: string, start: string): string[] {
+  const lines = kotlin.split('\n')
+  const first = lines.indexOf(start)
+  expect(first, `no line "${start}"`).toBeGreaterThanOrEqual(0)
+  return lines.slice(first, lines.indexOf('}', first) + 1)
+}
+
 describe('gen-kotlin', () => {
   it('generated Kotlin is up to date (run `pnpm gen:kotlin` after editing the schema)', () => {
     expect(readFileSync(KOTLIN_OUTPUT, 'utf8')).toBe(generateKotlin())
@@ -28,6 +36,67 @@ describe('gen-kotlin', () => {
     expect(kotlin).toContain('return when (o["ok"]) {')
     expect(kotlin).toContain('return when (o["topic"]) {')
     expect(kotlin).toContain('return when (o["action"]) {')
+    // Each message set reads its own refusal: both are kind "denied", with different reasons.
+    const branches = (union: string) =>
+      declaration(kotlin, `sealed interface ${union} {`)
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('JsonPrimitive('))
+    expect(branches('CapabilityMessage')).toEqual([
+      'JsonPrimitive("hello") -> CapabilityHello.fromJson(o, at)',
+      'JsonPrimitive("welcome") -> Welcome.fromJson(o, at)',
+      'JsonPrimitive("denied") -> CapabilityDenied.fromJson(o, at)',
+      'JsonPrimitive("request") -> CapabilityRequest.fromJson(o, at)',
+      'JsonPrimitive("response") -> CapabilityResponse.fromJson(o, at)',
+      'JsonPrimitive("event") -> CapabilityEvent.fromJson(o, at)',
+    ])
+    expect(branches('ControlMessage')).toEqual([
+      'JsonPrimitive("hello") -> ControlHello.fromJson(o, at)',
+      'JsonPrimitive("input") -> ControlInputMessage.fromJson(o, at)',
+      'JsonPrimitive("welcome") -> Welcome.fromJson(o, at)',
+      'JsonPrimitive("denied") -> ControlDenied.fromJson(o, at)',
+    ])
+  })
+
+  it('checks exclusiveMinimum on a number, where a value equal to the bound fails', () => {
+    const positive = schema({ A: objectWith({ type: ['number', 'null'], exclusiveMinimum: 0 }) })
+    const kotlin = generateKotlin(positive)
+    expect(kotlin).toContain('if (a != null) checkNumber(a, "/a", exclusiveMinimum = 0.0)')
+    expect(kotlin).toContain('if (value <= exclusiveMinimum) throw ContractViolation(')
+    const onInteger = schema({ A: objectWith({ type: 'integer', exclusiveMinimum: 0 }) })
+    expect(() => generateKotlin(onInteger)).toThrow(/exclusiveMinimum/)
+  })
+
+  it('makes each scalar definition checkable on its own, and still checks it inline', () => {
+    const tokens = schema({
+      Token: { type: 'string', minLength: 1, maxLength: 8, description: 'From the QR code.' },
+      A: objectWith({ $ref: '#/$defs/Token' }),
+    })
+    const kotlin = generateKotlin(tokens)
+    expect(declaration(kotlin, 'object Token {')).toEqual([
+      'object Token {',
+      '    /** The most characters a value may have, counted as JSON Schema counts them. */',
+      '    const val MAX_LENGTH = 8',
+      '',
+      '    fun fromJson(element: JsonElement, at: String = ""): String =',
+      '        checkString(element.string(at), at, minLength = 1, maxLength = 8)',
+      '}',
+    ])
+    expect(kotlin).toContain('/** From the QR code. */\nobject Token {')
+    // The property keeps a String, checked inline, and the definition's description.
+    expect(kotlin).toContain('    /** From the QR code. */\n    val a: String,')
+    expect(kotlin).toContain('checkString(a, "/a", minLength = 1, maxLength = 8)')
+    const asVariant = schema({
+      Token: { type: 'string' },
+      U: { oneOf: [{ $ref: '#/$defs/Token' }] },
+    })
+    expect(() => generateKotlin(asVariant)).toThrow(/cannot be a variant/)
+  })
+
+  it("writes a scalar property's description as its KDoc", () => {
+    const described = schema({
+      A: objectWith({ type: 'number', description: 'In dots per inch.' }),
+    })
+    expect(generateKotlin(described)).toContain('    /** In dots per inch. */\n    val a: Double,')
   })
 
   it('keeps comment delimiters in a description from opening or closing a Kotlin comment', () => {

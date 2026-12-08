@@ -19,6 +19,44 @@ class ContractViolation(val path: String, val reason: String) :
 private val APP_ID_PATTERN = Regex("^[a-z][a-z0-9-]*\$")
 private val STORAGE_KEY_PATTERN = Regex("^[A-Za-z0-9._-]{1,128}\$")
 
+object AppId {
+    /** The most characters a value may have, counted as JSON Schema counts them. */
+    const val MAX_LENGTH = 64
+
+    fun fromJson(element: JsonElement, at: String = ""): String =
+        checkString(element.string(at), at, maxLength = 64, pattern = APP_ID_PATTERN)
+}
+
+object RequestId {
+    /** The most characters a value may have, counted as JSON Schema counts them. */
+    const val MAX_LENGTH = 64
+
+    fun fromJson(element: JsonElement, at: String = ""): String =
+        checkString(element.string(at), at, minLength = 1, maxLength = 64)
+}
+
+object PairingToken {
+    /** The most characters a value may have, counted as JSON Schema counts them. */
+    const val MAX_LENGTH = 256
+
+    fun fromJson(element: JsonElement, at: String = ""): String =
+        checkString(element.string(at), at, minLength = 1, maxLength = 256)
+}
+
+/** Human-readable, for logs; a host shortens a longer one. */
+object ErrorMessage {
+    /** The most characters a value may have, counted as JSON Schema counts them. */
+    const val MAX_LENGTH = 1024
+
+    fun fromJson(element: JsonElement, at: String = ""): String =
+        checkString(element.string(at), at, maxLength = 1024)
+}
+
+object Level {
+    fun fromJson(element: JsonElement, at: String = ""): Double =
+        checkNumber(element.number(at), at, minimum = 0.0, maximum = 1.0)
+}
+
 data object Welcome : CapabilityMessage, ControlMessage {
     override val kind: String get() = "welcome"
     val version: Int get() = 1
@@ -76,13 +114,14 @@ enum class PermissionStatusPermission(val json: String) {
 data class DisplayInfo(
     val width: Int,
     val height: Int,
+    /** The panel's density in dots per inch, as Android reports it for the display; null until it is read off the unit (Phase 1). */
     val density: Double?,
     val orientation: DisplayInfoOrientation,
 ) {
     init {
         checkInteger(width, "/width", minimum = 1)
         checkInteger(height, "/height", minimum = 1)
-        if (density != null) checkNumber(density, "/density")
+        if (density != null) checkNumber(density, "/density", exclusiveMinimum = 0.0)
     }
 
     fun toJson(): JsonObject = buildJsonObject {
@@ -99,7 +138,7 @@ data class DisplayInfo(
             return DisplayInfo(
                 width = checkInteger(o.field(at, "width").integer("$at/width"), "$at/width", minimum = 1),
                 height = checkInteger(o.field(at, "height").integer("$at/height"), "$at/height", minimum = 1),
-                density = o.field(at, "density").numberOrNull("$at/density")?.let { checkNumber(it, "$at/density") },
+                density = o.field(at, "density").numberOrNull("$at/density")?.let { checkNumber(it, "$at/density", exclusiveMinimum = 0.0) },
                 orientation = DisplayInfoOrientation.fromJson(o.field(at, "orientation"), "$at/orientation"),
             )
         }
@@ -193,7 +232,12 @@ data object Empty {
     }
 }
 
-/** The first message on a socket. It names the one app that socket speaks for; the host closes a socket that says hello again. */
+object StorageKey {
+    fun fromJson(element: JsonElement, at: String = ""): String =
+        checkString(element.string(at), at, pattern = STORAGE_KEY_PATTERN)
+}
+
+/** The first message on a socket. It names the one app that socket speaks for. The host answers welcome, or CapabilityDenied when it cannot accept the hello, and closes a socket that says hello again. */
 data class CapabilityHello(
     val app: String,
 ) : CapabilityMessage {
@@ -202,7 +246,7 @@ data class CapabilityHello(
     val version: Int get() = 1
 
     init {
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
     }
 
     override fun toJson(): JsonObject = buildJsonObject {
@@ -220,8 +264,45 @@ data class CapabilityHello(
             o.constant(at, "protocol", JsonPrimitive("capability"))
             o.constant(at, "version", JsonPrimitive(1))
             return CapabilityHello(
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
             )
+        }
+    }
+}
+
+/** The host's answer to a hello it cannot accept; the host then closes the socket. version: the hello is for this protocol but names another version number. invalid: any other hello that does not match CapabilityHello, for example another protocol, no version, or a malformed app id. */
+data class CapabilityDenied(
+    val reason: CapabilityDeniedReason,
+) : CapabilityMessage {
+    override val kind: String get() = "denied"
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "denied")
+        put("reason", reason.json)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): CapabilityDenied {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "reason")
+            o.constant(at, "kind", JsonPrimitive("denied"))
+            return CapabilityDenied(
+                reason = CapabilityDeniedReason.fromJson(o.field(at, "reason"), "$at/reason"),
+            )
+        }
+    }
+}
+
+enum class CapabilityDeniedReason(val json: String) {
+    VERSION("version"),
+    INVALID("invalid"),
+    ;
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): CapabilityDeniedReason {
+            val value = element.string(at)
+            return entries.firstOrNull { it.json == value }
+                ?: throw ContractViolation(at, "must be equal to one of the allowed values")
         }
     }
 }
@@ -264,7 +345,7 @@ data class CameraStatusRequest(
 
     init {
         checkString(id, "/id", minLength = 1, maxLength = 64)
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
     }
 
     override fun toJson(): JsonObject = buildJsonObject {
@@ -284,7 +365,7 @@ data class CameraStatusRequest(
             o.constant(at, "op", JsonPrimitive("status"))
             return CameraStatusRequest(
                 id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
             )
         }
     }
@@ -300,7 +381,7 @@ data class CameraRequestRequest(
 
     init {
         checkString(id, "/id", minLength = 1, maxLength = 64)
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
     }
 
     override fun toJson(): JsonObject = buildJsonObject {
@@ -320,7 +401,7 @@ data class CameraRequestRequest(
             o.constant(at, "op", JsonPrimitive("request"))
             return CameraRequestRequest(
                 id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
             )
         }
     }
@@ -336,7 +417,7 @@ data class MicStatusRequest(
 
     init {
         checkString(id, "/id", minLength = 1, maxLength = 64)
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
     }
 
     override fun toJson(): JsonObject = buildJsonObject {
@@ -356,7 +437,7 @@ data class MicStatusRequest(
             o.constant(at, "op", JsonPrimitive("status"))
             return MicStatusRequest(
                 id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
             )
         }
     }
@@ -372,7 +453,7 @@ data class MicRequestRequest(
 
     init {
         checkString(id, "/id", minLength = 1, maxLength = 64)
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
     }
 
     override fun toJson(): JsonObject = buildJsonObject {
@@ -392,7 +473,7 @@ data class MicRequestRequest(
             o.constant(at, "op", JsonPrimitive("request"))
             return MicRequestRequest(
                 id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
             )
         }
     }
@@ -408,7 +489,7 @@ data class DisplayInfoRequest(
 
     init {
         checkString(id, "/id", minLength = 1, maxLength = 64)
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
     }
 
     override fun toJson(): JsonObject = buildJsonObject {
@@ -428,7 +509,7 @@ data class DisplayInfoRequest(
             o.constant(at, "op", JsonPrimitive("info"))
             return DisplayInfoRequest(
                 id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
             )
         }
     }
@@ -445,7 +526,7 @@ data class DisplayKeepAwakeRequest(
 
     init {
         checkString(id, "/id", minLength = 1, maxLength = 64)
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
     }
 
     override fun toJson(): JsonObject = buildJsonObject {
@@ -466,7 +547,7 @@ data class DisplayKeepAwakeRequest(
             o.constant(at, "op", JsonPrimitive("keepAwake"))
             return DisplayKeepAwakeRequest(
                 id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
                 args = KeepAwake.fromJson(o.field(at, "args"), "$at/args"),
             )
         }
@@ -484,7 +565,7 @@ data class StorageGetRequest(
 
     init {
         checkString(id, "/id", minLength = 1, maxLength = 64)
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
     }
 
     override fun toJson(): JsonObject = buildJsonObject {
@@ -505,7 +586,7 @@ data class StorageGetRequest(
             o.constant(at, "op", JsonPrimitive("get"))
             return StorageGetRequest(
                 id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
                 args = StorageGetRequestArgs.fromJson(o.field(at, "args"), "$at/args"),
             )
         }
@@ -545,7 +626,7 @@ data class StorageSetRequest(
 
     init {
         checkString(id, "/id", minLength = 1, maxLength = 64)
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
     }
 
     override fun toJson(): JsonObject = buildJsonObject {
@@ -566,7 +647,7 @@ data class StorageSetRequest(
             o.constant(at, "op", JsonPrimitive("set"))
             return StorageSetRequest(
                 id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
                 args = StorageSetRequestArgs.fromJson(o.field(at, "args"), "$at/args"),
             )
         }
@@ -610,7 +691,7 @@ data class StorageRemoveRequest(
 
     init {
         checkString(id, "/id", minLength = 1, maxLength = 64)
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
     }
 
     override fun toJson(): JsonObject = buildJsonObject {
@@ -631,7 +712,7 @@ data class StorageRemoveRequest(
             o.constant(at, "op", JsonPrimitive("remove"))
             return StorageRemoveRequest(
                 id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
                 args = StorageRemoveRequestArgs.fromJson(o.field(at, "args"), "$at/args"),
             )
         }
@@ -670,7 +751,7 @@ data class SpeakerGetVolumeRequest(
 
     init {
         checkString(id, "/id", minLength = 1, maxLength = 64)
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
     }
 
     override fun toJson(): JsonObject = buildJsonObject {
@@ -690,7 +771,7 @@ data class SpeakerGetVolumeRequest(
             o.constant(at, "op", JsonPrimitive("getVolume"))
             return SpeakerGetVolumeRequest(
                 id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
             )
         }
     }
@@ -707,7 +788,7 @@ data class SpeakerSetVolumeRequest(
 
     init {
         checkString(id, "/id", minLength = 1, maxLength = 64)
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
     }
 
     override fun toJson(): JsonObject = buildJsonObject {
@@ -728,7 +809,7 @@ data class SpeakerSetVolumeRequest(
             o.constant(at, "op", JsonPrimitive("setVolume"))
             return SpeakerSetVolumeRequest(
                 id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
                 args = Volume.fromJson(o.field(at, "args"), "$at/args"),
             )
         }
@@ -1229,8 +1310,13 @@ data class CapabilityFailure(
 
 data class CapabilityFailureError(
     val code: CapabilityFailureErrorCode,
+    /** Human-readable, for logs; a host shortens a longer one. */
     val message: String,
 ) {
+    init {
+        checkString(message, "/message", maxLength = 1024)
+    }
+
     fun toJson(): JsonObject = buildJsonObject {
         put("code", code.json)
         put("message", message)
@@ -1242,13 +1328,13 @@ data class CapabilityFailureError(
             o.onlyKeys(at, "code", "message")
             return CapabilityFailureError(
                 code = CapabilityFailureErrorCode.fromJson(o.field(at, "code"), "$at/code"),
-                message = o.field(at, "message").string("$at/message"),
+                message = checkString(o.field(at, "message").string("$at/message"), "$at/message", maxLength = 1024),
             )
         }
     }
 }
 
-/** denied: the socket has not said hello, the request names another app than its hello, or that app's manifest does not list the capability (the Capability API gates every access, plan p. 11). */
+/** denied: the socket has not said hello, the request names another app than its hello, or that app's manifest does not list the capability (the Capability API gates every access, plan p. 11). unsupported: this host or unit cannot perform the operation. invalid: the request does not match this schema. unavailable: the capability cannot be used now; the client also raises it for a call the connection's end cut off. internal: the host failed while handling the request; the client also raises it for an answer that does not match its request. */
 enum class CapabilityFailureErrorCode(val json: String) {
     DENIED("denied"),
     UNSUPPORTED("unsupported"),
@@ -1411,7 +1497,7 @@ data class SpeakerEvent(
     }
 }
 
-/** Every message on the UI <-> host socket. */
+/** Every message on the UI <-> host socket. The host ignores a message that matches none of these, except a hello, which it answers with CapabilityDenied, and a request with a usable id, which it answers with the failure invalid. */
 sealed interface CapabilityMessage {
     val kind: String
 
@@ -1423,6 +1509,7 @@ sealed interface CapabilityMessage {
             return when (o["kind"]) {
                 JsonPrimitive("hello") -> CapabilityHello.fromJson(o, at)
                 JsonPrimitive("welcome") -> Welcome.fromJson(o, at)
+                JsonPrimitive("denied") -> CapabilityDenied.fromJson(o, at)
                 JsonPrimitive("request") -> CapabilityRequest.fromJson(o, at)
                 JsonPrimitive("response") -> CapabilityResponse.fromJson(o, at)
                 JsonPrimitive("event") -> CapabilityEvent.fromJson(o, at)
@@ -1489,33 +1576,26 @@ enum class KeyInputAction(val json: String) {
     }
 }
 
-data class OpenAppInput(
-    val app: String,
-) : Input {
+/** The remote board's one app button, Open Closet. The board names no other app, so no other id is allowed. */
+data object OpenAppInput : Input {
     val action: String get() = "openApp"
-
-    init {
-        checkString(app, "/app", pattern = APP_ID_PATTERN)
-    }
+    val app: String get() = "closet"
 
     override fun toJson(): JsonObject = buildJsonObject {
         put("action", "openApp")
-        put("app", app)
+        put("app", "closet")
     }
 
-    companion object {
-        fun fromJson(element: JsonElement, at: String = ""): OpenAppInput {
-            val o = element.objectAt(at)
-            o.onlyKeys(at, "action", "app")
-            o.constant(at, "action", JsonPrimitive("openApp"))
-            return OpenAppInput(
-                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", pattern = APP_ID_PATTERN),
-            )
-        }
+    fun fromJson(element: JsonElement, at: String = ""): OpenAppInput {
+        val o = element.objectAt(at)
+        o.onlyKeys(at, "action", "app")
+        o.constant(at, "action", JsonPrimitive("openApp"))
+        o.constant(at, "app", JsonPrimitive("closet"))
+        return OpenAppInput
     }
 }
 
-/** First message from a remote. The pairing token comes from the QR code shown on the mirror (plan p. 18); its format is set in Phase 3. */
+/** First message from a remote. Pairing by scanning a QR code on the mirror is the plan's (p. 18); that the QR carries this token is this build's design (Phase 0 choice), and its format is set in Phase 3. */
 data class ControlHello(
     val pairingToken: String,
 ) : ControlMessage {
@@ -1570,6 +1650,7 @@ data class ControlInputMessage(
     }
 }
 
+/** The host's refusal. To a hello, after which the host closes the socket: version, the hello is for this protocol but names another version number; bad-token, a version-1 hello's pairing token is missing, malformed or wrong; invalid, any other hello that does not match ControlHello, for example another protocol or no version. To input: not-paired, the socket has had no welcome. Nothing else is refused: after welcome the host sends the remote nothing. */
 data class ControlDenied(
     val reason: ControlDeniedReason,
 ) : ControlMessage {
@@ -1595,6 +1676,7 @@ data class ControlDenied(
 enum class ControlDeniedReason(val json: String) {
     BAD_TOKEN("bad-token"),
     VERSION("version"),
+    INVALID("invalid"),
     NOT_PAIRED("not-paired"),
     ;
 
@@ -1607,7 +1689,7 @@ enum class ControlDeniedReason(val json: String) {
     }
 }
 
-/** Every message on the remote <-> host socket (the plan's Control protocol, a typed WebSocket message set, p. 6). */
+/** Every message on the remote <-> host socket (the plan's Control protocol, a typed WebSocket message set, p. 6). The host ignores a message that matches none of these, except a hello, which it answers with ControlDenied. */
 sealed interface ControlMessage {
     val kind: String
 
@@ -1717,10 +1799,12 @@ private fun checkNumber(
     at: String,
     minimum: Double = Double.NEGATIVE_INFINITY,
     maximum: Double = Double.POSITIVE_INFINITY,
+    exclusiveMinimum: Double = Double.NEGATIVE_INFINITY,
 ): Double {
     if (value.isNaN() || value.isInfinite()) throw ContractViolation(at, "must be a finite number")
     if (value < minimum) throw ContractViolation(at, "must be >= $minimum")
     if (value > maximum) throw ContractViolation(at, "must be <= $maximum")
+    if (value <= exclusiveMinimum) throw ContractViolation(at, "must be > $exclusiveMinimum")
     return value
 }
 

@@ -11,9 +11,20 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
+import studio.glasshost.contract.AppId
+import studio.glasshost.contract.CapabilityFailureError
+import studio.glasshost.contract.CapabilityFailureErrorCode
+import studio.glasshost.contract.CapabilityHello
 import studio.glasshost.contract.CapabilityMessage
 import studio.glasshost.contract.ContractViolation
 import studio.glasshost.contract.ControlMessage
+import studio.glasshost.contract.DisplayInfo
+import studio.glasshost.contract.DisplayInfoOrientation
+import studio.glasshost.contract.ErrorMessage
+import studio.glasshost.contract.Level
+import studio.glasshost.contract.PairingToken
+import studio.glasshost.contract.RequestId
+import studio.glasshost.contract.StorageKey
 import studio.glasshost.contract.Volume
 
 /**
@@ -21,6 +32,8 @@ import studio.glasshost.contract.Volume
  * schema does, but for an integer past 32 bits (README, choice 6; pinned in GlassHostTest), and what
  * they write back is the message they read. The first tables are
  * packages/bridge/test/contract.test.ts's; the corpus then mutates a valid message of every kind.
+ * Each scalar definition's own checker, which the host uses as the mock uses ajv on RequestId and
+ * PairingToken, is held to the same rule.
  */
 class ContractTest {
     @ParameterizedTest
@@ -45,6 +58,49 @@ class ContractTest {
     fun `rejects a control input without a known action, and a host-to-remote state message`() {
         assertAgree(Side.REMOTE, """{"kind":"input","input":{"action":"swipe"}}""", expected = false)
         assertAgree(Side.REMOTE, """{"kind":"state","app":"home","volume":0.5}""", expected = false)
+    }
+
+    @Test
+    fun `opens only Closet from the remote, the board's one app button`() {
+        assertAgree(Side.REMOTE, """{"kind":"input","input":{"action":"openApp","app":"closet"}}""", expected = true)
+        assertAgree(Side.REMOTE, """{"kind":"input","input":{"action":"openApp","app":"photos"}}""", expected = false)
+    }
+
+    @Test
+    fun `checks a value against each scalar definition alone exactly as the schema does`() {
+        val definitions = mapOf<String, (JsonElement) -> Any>(
+            "AppId" to { AppId.fromJson(it) },
+            "RequestId" to { RequestId.fromJson(it) },
+            "PairingToken" to { PairingToken.fromJson(it) },
+            "ErrorMessage" to { ErrorMessage.fromJson(it) },
+            "Level" to { Level.fromJson(it) },
+            "StorageKey" to { StorageKey.fromJson(it) },
+        )
+        val emoji = "😀"
+        val strings = listOf(
+            "", "x", "clock", "Clock!", "9lives", "a-b-9", "a.b_c-D9", "a b", "café",
+            "a".repeat(64), "a".repeat(65), "k".repeat(128), "k".repeat(129), emoji.repeat(64), emoji.repeat(65),
+            "t".repeat(256), "t".repeat(257), emoji.repeat(256), emoji.repeat(257),
+            "m".repeat(1024), "m".repeat(1025), emoji.repeat(1024), emoji.repeat(1025),
+        )
+        val values = strings.map { "\"$it\"" } +
+            listOf("0", "-0", "0.5", "1", "1.0", "1e0", "1.5", "-1e-300", "123", "null", "true", "[]", "{}")
+        val accepted = HashMap<String, Int>()
+        val disagreements = definitions.flatMap { (name, read) ->
+            values.filter { text ->
+                val ok = try {
+                    read(JsonText.parse(text)!!)
+                    true
+                } catch (violation: ContractViolation) {
+                    false
+                }
+                if (ok) accepted.merge(name, 1, Int::plus)
+                ok != Schema.definitionErrors(name, text).isEmpty()
+            }.map { "$name: $it" }
+        }
+        assertEquals(emptyList<String>(), disagreements)
+        // Every definition accepts some of these values and refuses others.
+        for (name in definitions.keys) assertTrue(accepted.getOrDefault(name, 0) in 1 until values.size, name)
     }
 
     @Test
@@ -75,6 +131,16 @@ class ContractTest {
         assertThrows(ContractViolation::class.java) { Volume(1.5) }
         assertThrows(ContractViolation::class.java) { Volume(Double.NaN) }
         assertEquals(0.25, Volume(0.25).level)
+        // What a port could return: a density must be above 0, or null until it is read off the unit.
+        assertThrows(ContractViolation::class.java) { DisplayInfo(1080, 1920, 0.0, DisplayInfoOrientation.PORTRAIT) }
+        assertThrows(ContractViolation::class.java) { DisplayInfo(1080, 1920, -0.0, DisplayInfoOrientation.PORTRAIT) }
+        assertEquals(160.0, DisplayInfo(1080, 1920, 160.0, DisplayInfoOrientation.PORTRAIT).density)
+        assertEquals(null, DisplayInfo(1080, 1920, null, DisplayInfoOrientation.PORTRAIT).density)
+        // What the host could write: a failure's message has at most 1,024 characters, an emoji being one.
+        val internal = CapabilityFailureErrorCode.INTERNAL
+        assertThrows(ContractViolation::class.java) { CapabilityFailureError(internal, "x".repeat(1025)) }
+        assertEquals(2048, CapabilityFailureError(internal, "😀".repeat(1024)).message.length)
+        assertThrows(ContractViolation::class.java) { CapabilityHello("a".repeat(65)) }
     }
 
     private fun assertAgree(side: Side, text: String, expected: Boolean) {
@@ -116,11 +182,14 @@ class ContractTest {
         fun capabilityAccepted(): List<String> = listOf(
             """{"kind":"hello","protocol":"capability","version":1,"app":"home"}""",
             """{"kind":"welcome","version":1}""",
+            """{"kind":"denied","reason":"version"}""",
+            """{"kind":"denied","reason":"invalid"}""",
             """{"kind":"request","id":"1","app":"clock","capability":"camera","op":"status"}""",
             """{"kind":"request","id":"2","app":"home","capability":"display","op":"keepAwake","args":{"on":true}}""",
             """{"kind":"request","id":"3","app":"clock","capability":"storage","op":"set","args":{"key":"tz","value":"UTC"}}""",
             """{"kind":"request","id":"4","app":"home","capability":"speaker","op":"setVolume","args":{"level":0.4}}""",
             """{"kind":"response","id":"6","ok":false,"error":{"code":"denied","message":"not in manifest"}}""",
+            """{"kind":"response","id":"7","ok":false,"error":{"code":"internal","message":"${"x".repeat(1024)}"}}""",
             """{"kind":"event","topic":"control","data":{"action":"select"}}""",
             """{"kind":"event","topic":"control","data":{"action":"openApp","app":"closet"}}""",
             """{"kind":"event","topic":"speaker","data":{"level":0.5}}""",
@@ -139,6 +208,11 @@ class ContractTest {
             response("storage.get").replace(results.getValue("storage.get"), """{"level":0.5}"""),
             """{"kind":"response","id":"1","ok":true,"result":{"available":true,"permission":"prompt"}}""",
             response("camera.status").replace("\"op\":\"status\"", "\"op\":\"keepAwake\""),
+            """{"kind":"hello","protocol":"capability","version":1,"app":"${"a".repeat(65)}"}""",
+            response("display.info").replace("\"density\":null", "\"density\":0"),
+            """{"kind":"denied","reason":"bad-token"}""",
+            """{"kind":"response","id":"1","ok":false,"error":{"code":"internal","message":"${"x".repeat(1025)}"}}""",
+            """{"kind":"event","topic":"control","data":{"action":"openApp","app":"photos"}}""",
         )
 
         @JvmStatic
@@ -147,6 +221,7 @@ class ContractTest {
             """{"kind":"input","input":{"action":"volumeUp"}}""",
             """{"kind":"input","input":{"action":"openApp","app":"closet"}}""",
             """{"kind":"denied","reason":"bad-token"}""",
+            """{"kind":"denied","reason":"invalid"}""",
         )
 
         /** One valid message of every kind each socket carries. */
@@ -158,6 +233,7 @@ class ContractTest {
             val ui = listOf(
                 """{"kind":"hello","protocol":"capability","version":1,"app":"home"}""",
                 """{"kind":"welcome","version":1}""",
+                """{"kind":"denied","reason":"invalid"}""",
                 """{"kind":"response","id":"6","ok":false,"error":{"code":"unavailable","message":"no camera"}}""",
                 """{"kind":"event","topic":"control","data":{"action":"playPause"}}""",
                 """{"kind":"event","topic":"control","data":{"action":"openApp","app":"closet"}}""",
@@ -169,7 +245,7 @@ class ContractTest {
             val remote = listOf(
                 """{"kind":"hello","protocol":"control","version":1,"pairingToken":"t"}""",
                 """{"kind":"input","input":{"action":"back"}}""",
-                """{"kind":"input","input":{"action":"openApp","app":"weather"}}""",
+                """{"kind":"input","input":{"action":"openApp","app":"closet"}}""",
                 """{"kind":"welcome","version":1}""",
                 """{"kind":"denied","reason":"not-paired"}""",
             ).map { Side.REMOTE to it }
@@ -215,6 +291,10 @@ class ContractTest {
                 """{"kind":"hello","protocol":"capability","version":1,"app":"9lives"}""",
                 """{"kind":"hello","protocol":"capability","version":1,"app":"a-b-9"}""",
                 """{"kind":"hello","protocol":"capability","version":1,"app":"café"}""",
+                """{"kind":"hello","protocol":"capability","version":1,"app":"${"a".repeat(64)}"}""",
+                """{"kind":"hello","protocol":"capability","version":1,"app":"${"a".repeat(65)}"}""",
+                request("1", "a".repeat(64), "camera", "status"),
+                request("1", "a".repeat(65), "camera", "status"),
                 request(emoji.repeat(64), "clock", "camera", "status"),
                 request(emoji.repeat(65), "clock", "camera", "status"),
                 request("x".repeat(64), "clock", "camera", "status"),
@@ -239,7 +319,18 @@ class ContractTest {
                 response("display.info").replace("1080", "1e400"),
                 response("display.info").replace("null", "1e400"),
                 response("display.info").replace("null", "-2.5e-3"),
+                // Density's exclusiveMinimum 0: zero, however written, is out; the least double above it is in.
+                response("display.info").replace("null", "0"),
+                response("display.info").replace("null", "-0"),
+                response("display.info").replace("null", "0.0e5"),
+                response("display.info").replace("null", "5e-324"),
+                response("display.info").replace("null", "1e-300"),
+                response("display.info").replace("null", "160"),
+                """{"kind":"denied","reason":"not-paired"}""",
+                """{"kind":"denied"}""",
                 """{"kind":"response","id":"1","ok":false,"error":{"code":"denied","message":""}}""",
+                """{"kind":"response","id":"1","ok":false,"error":{"code":"denied","message":"${emoji.repeat(1024)}"}}""",
+                """{"kind":"response","id":"1","ok":false,"error":{"code":"denied","message":"${emoji.repeat(1025)}"}}""",
                 """{"kind":"response","id":"1","ok":"false","error":{"code":"denied","message":"m"}}""",
                 """{"kind":"response","id":"1","ok":false,"error":{"code":"Denied","message":"m"}}""",
                 """{"kind":"event","topic":"control","data":{"action":"openApp"}}""",
@@ -254,8 +345,12 @@ class ContractTest {
                 """{"kind":"hello","protocol":"control","version":1,"pairingToken":""}""",
                 """{"kind":"hello","protocol":"control","version":1,"pairingToken":"${"t".repeat(256)}"}""",
                 """{"kind":"hello","protocol":"control","version":1,"pairingToken":"${"t".repeat(257)}"}""",
+                """{"kind":"hello","protocol":"control","version":1,"pairingToken":"${emoji.repeat(256)}"}""",
+                """{"kind":"hello","protocol":"control","version":1,"pairingToken":"${emoji.repeat(257)}"}""",
                 """{"kind":"hello","protocol":"capability","version":1,"pairingToken":"t"}""",
-                """{"kind":"input","input":{"action":"openApp","app":"Weather"}}""",
+                """{"kind":"input","input":{"action":"openApp","app":"Closet"}}""",
+                """{"kind":"input","input":{"action":"openApp","app":"weather"}}""",
+                """{"kind":"denied","reason":"invalid"}""",
                 """{"kind":"denied","reason":"timeout"}""",
             ).map { Side.REMOTE to it }
             return ui + remote

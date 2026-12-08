@@ -5,7 +5,9 @@
 // The generator reads only the JSON Schema keywords glass.schema.json uses and stops on any other,
 // so no rule in the schema can be left out of the Kotlin side unnoticed. Each oneOf becomes a sealed
 // interface whose variants are told apart by their const (or enum) properties: "kind", then
-// "capability" and "op", "ok", "topic" or "action", whichever separate that oneOf's variants.
+// "capability" and "op", "ok", "topic" or "action", whichever separate that oneOf's variants. Each
+// scalar definition, such as RequestId, is checked inline where a property refers to it, and also
+// becomes an object whose fromJson checks a value on its own, as the mock host checks one with ajv.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -29,11 +31,19 @@ interface Checks {
   pattern?: string
   minimum?: number
   maximum?: number
+  exclusiveMinimum?: number
+}
+
+interface ScalarRule {
+  kind: 'scalar'
+  scalar: Scalar
+  nullable: boolean
+  checks: Checks
 }
 
 type Field =
   | { name: string; kind: 'const'; value: Literal }
-  | { name: string; kind: 'scalar'; scalar: Scalar; nullable: boolean; checks: Checks }
+  | ({ name: string; doc: string[] } & ScalarRule)
   | { name: string; kind: 'enum'; type: string }
   | { name: string; kind: 'ref'; type: string }
 
@@ -57,7 +67,14 @@ interface EnumType {
   doc: string[]
   values: string[]
 }
-type Decl = ObjectType | UnionType | EnumType
+/** A scalar definition such as AppId. */
+interface AliasType {
+  kind: 'alias'
+  name: string
+  doc: string[]
+  field: Extract<Field, { kind: 'scalar' }>
+}
+type Decl = ObjectType | UnionType | EnumType | AliasType
 
 const ROOT_KEYWORDS = ['$schema', '$id', 'title', 'description', '$defs']
 const KEYWORDS = new Set([
@@ -74,6 +91,7 @@ const KEYWORDS = new Set([
   'maxLength',
   'minimum',
   'maximum',
+  'exclusiveMinimum',
   '$ref',
   'oneOf',
 ])
@@ -238,13 +256,13 @@ class Model {
       const where = `#/$defs/${key}`
       const node = asNode(value, where)
       const decl = this.types.get(key)
-      if (decl === undefined) {
-        // A scalar alias such as AppId: checked here, applied where it is referenced.
-        this.#scalar(node, where, key)
-        continue
-      }
       this.order.push(key)
-      if (decl.kind === 'object') this.#fillObject(decl, node, where)
+      if (decl === undefined) {
+        // A scalar definition such as AppId: applied inline where it is referenced, and written
+        // as an object of its own, so a value can be checked against it alone.
+        const field = { name: key, doc: [], ...this.#scalar(node, where, key) }
+        this.#declare({ kind: 'alias', name: key, doc: docOf(node), field }, where)
+      } else if (decl.kind === 'object') this.#fillObject(decl, node, where)
       else if (decl.kind === 'union') this.#fillUnion(decl, node, where)
     }
   }
@@ -259,12 +277,12 @@ class Model {
     const decl = this.get(name)
     if (decl.kind === 'object') return [decl]
     if (decl.kind === 'union') return decl.variants.flatMap((v) => this.leaves(v, [...seen, name]))
-    return fail(name, 'an enum cannot be a oneOf variant')
+    return fail(name, `an ${decl.kind} cannot be a oneOf variant`)
   }
 
   ancestors(name: string): string[] {
     const decl = this.get(name)
-    const parents = decl.kind === 'enum' ? [] : decl.parents
+    const parents = decl.kind === 'object' || decl.kind === 'union' ? decl.parents : []
     const all = parents.flatMap((parent) => [parent, ...this.ancestors(parent)])
     return [...new Set(all)]
   }
@@ -388,7 +406,9 @@ class Model {
       } else {
         fail(at, 'a variant must be a $ref or an object with a title')
       }
-      if (variant.kind === 'enum') fail(at, 'an enum cannot be a variant')
+      if (variant.kind === 'enum' || variant.kind === 'alias') {
+        fail(at, `an ${variant.kind} cannot be a variant`)
+      }
       variant.parents.push(decl.name)
       decl.variants.push(variant.name)
     }
@@ -419,8 +439,11 @@ class Model {
       only(node, where, ['$ref'])
       const key = this.#ref(node.$ref, where)
       const decl = this.types.get(key)
-      if (decl !== undefined) return { name, kind: 'ref', type: decl.name }
-      return { name, ...this.#scalar(asNode(this.#defs[key], key), `#/$defs/${key}`, key) }
+      if (decl !== undefined && decl.kind !== 'alias') return { name, kind: 'ref', type: decl.name }
+      // A scalar definition is checked inline, so the property keeps its Kotlin scalar type, and
+      // the definition's description with it.
+      const definition = asNode(this.#defs[key], key)
+      return { name, doc: docOf(definition), ...this.#scalar(definition, `#/$defs/${key}`, key) }
     }
     if (node.enum !== undefined) {
       only(node, where, ['enum', 'type', 'title', 'description'])
@@ -450,14 +473,10 @@ class Model {
       this.#fillObject(decl, node, where)
       return { name, kind: 'ref', type }
     }
-    return { name, ...this.#scalar(node, where, parent + pascal(name)) }
+    return { name, doc: docOf(node), ...this.#scalar(node, where, parent + pascal(name)) }
   }
 
-  #scalar(
-    node: Node,
-    where: string,
-    nameHint: string,
-  ): { kind: 'scalar'; scalar: Scalar; nullable: boolean; checks: Checks } {
+  #scalar(node: Node, where: string, nameHint: string): ScalarRule {
     only(node, where, [
       'type',
       'title',
@@ -467,6 +486,7 @@ class Model {
       'maxLength',
       'minimum',
       'maximum',
+      'exclusiveMinimum',
     ])
     const declared = Array.isArray(node.type) ? node.type : [node.type]
     const nullable = declared.includes('null')
@@ -491,7 +511,7 @@ class Model {
       }
       return value
     }
-    const bound = (key: 'minimum' | 'maximum'): number => {
+    const bound = (key: 'minimum' | 'maximum' | 'exclusiveMinimum'): number => {
       const value = node[key]
       if (scalar !== 'number' && scalar !== 'integer') fail(where, `${key} applies to numbers only`)
       if (typeof value !== 'number' || !Number.isFinite(value))
@@ -505,6 +525,11 @@ class Model {
     if (node.maxLength !== undefined) checks.maxLength = count('maxLength')
     if (node.minimum !== undefined) checks.minimum = bound('minimum')
     if (node.maximum !== undefined) checks.maximum = bound('maximum')
+    if (node.exclusiveMinimum !== undefined) {
+      // The one use in glass.schema.json is on a number; the Kotlin check exists for numbers only.
+      if (scalar !== 'number') fail(where, 'exclusiveMinimum is supported on numbers only')
+      checks.exclusiveMinimum = bound('exclusiveMinimum')
+    }
     if (node.pattern !== undefined) {
       if (scalar !== 'string') fail(where, 'pattern applies to strings only')
       const source = node.pattern
@@ -535,6 +560,9 @@ function checkArguments(field: Extract<Field, { kind: 'scalar' }>): string {
     const format = field.scalar === 'integer' ? String : doubleLiteral
     if (checks.minimum !== undefined) args.push(`minimum = ${format(checks.minimum)}`)
     if (checks.maximum !== undefined) args.push(`maximum = ${format(checks.maximum)}`)
+    if (checks.exclusiveMinimum !== undefined) {
+      args.push(`exclusiveMinimum = ${format(checks.exclusiveMinimum)}`)
+    }
   }
   return args.map((a) => `, ${a}`).join('')
 }
@@ -552,9 +580,14 @@ function needsCheck(field: Extract<Field, { kind: 'scalar' }>): boolean {
   return CHECK_FUNCTION[field.scalar] !== undefined && checkArguments(field) !== ''
 }
 
+/** A property's value read from its object `o`, whose path is `at`, and checked. */
 function decodeExpression(field: Field, model: Model): string {
-  const value = `o.field(at, ${str(field.name)})`
   const at = str(`/${field.name}`).replace(/^"/, '"$at')
+  return readExpression(field, model, `o.field(at, ${str(field.name)})`, at)
+}
+
+/** The Kotlin expression that reads the JsonElement `value` as `field` and checks it; `at` is its path. */
+function readExpression(field: Field, model: Model, value: string, at: string): string {
   switch (field.kind) {
     case 'const':
       return fail(field.name, 'consts are not decoded')
@@ -607,6 +640,8 @@ function emitObject(model: Model, decl: ObjectType): string[] {
   } else {
     head.push(`data class ${decl.name}(`)
     for (const field of values) {
+      // A scalar's description, such as a unit, is the property's; an enum's or object's is its type's.
+      if (field.kind === 'scalar') head.push(...kdoc(field.doc, '    '))
       head.push(
         `    ${override(field.name)}val ${identifier(field.name, decl.name)}: ${kotlinType(field)},`,
       )
@@ -695,6 +730,26 @@ function emitUnion(model: Model, decl: UnionType): string[] {
     '    }',
   ]
   return [...head, ...body([properties, toJson, fromJson]), '}']
+}
+
+/**
+ * A scalar definition as an object whose fromJson checks one value against it, as ajv would. A
+ * maxLength is also a constant, for a host that shortens a value to fit (ErrorMessage).
+ */
+function emitAlias(model: Model, decl: AliasType): string[] {
+  const { maxLength } = decl.field.checks
+  const constants =
+    maxLength === undefined
+      ? []
+      : [
+          '    /** The most characters a value may have, counted as JSON Schema counts them. */',
+          `    const val MAX_LENGTH = ${maxLength}`,
+        ]
+  const fromJson = [
+    `    fun fromJson(element: JsonElement, at: String = ""): ${kotlinType(decl.field)} =`,
+    `        ${readExpression(decl.field, model, 'element', 'at')}`,
+  ]
+  return [...kdoc(decl.doc, ''), `object ${decl.name} {`, ...body([constants, fromJson]), '}']
 }
 
 function enumEntry(value: string, where: string): string {
@@ -837,10 +892,12 @@ private fun checkNumber(
     at: String,
     minimum: Double = Double.NEGATIVE_INFINITY,
     maximum: Double = Double.POSITIVE_INFINITY,
+    exclusiveMinimum: Double = Double.NEGATIVE_INFINITY,
 ): Double {
     if (value.isNaN() || value.isInfinite()) throw ContractViolation(at, "must be a finite number")
     if (value < minimum) throw ContractViolation(at, "must be >= $minimum")
     if (value > maximum) throw ContractViolation(at, "must be <= $maximum")
+    if (value <= exclusiveMinimum) throw ContractViolation(at, "must be > $exclusiveMinimum")
     return value
 }
 
@@ -870,6 +927,7 @@ export function generateKotlin(
     const decl = model.get(name)
     if (decl.kind === 'object') sections.push(emitObject(model, decl))
     else if (decl.kind === 'union') sections.push(emitUnion(model, decl))
+    else if (decl.kind === 'alias') sections.push(emitAlias(model, decl))
     else sections.push(emitEnum(decl))
   }
   sections.push([HELPERS])

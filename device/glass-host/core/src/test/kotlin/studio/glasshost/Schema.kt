@@ -39,6 +39,10 @@ object Schema {
     /** Why a /remote message breaks the contract; empty when it is valid. */
     fun controlErrors(text: String): List<String> = errors(control, text)
 
+    /** Why [text] is not a value of the schema's definition [name], such as RequestId; empty when it is one. */
+    fun definitionErrors(name: String, text: String): List<String> =
+        errors(registry.getSchema(SchemaLocation.of("$BASE#/\$defs/$name")), text)
+
     private fun errors(schema: JsonSchema, text: String): List<String> = try {
         schema.validate(text, InputFormat.JSON).map { it.toString() }
     } catch (e: Exception) {
