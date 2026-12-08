@@ -1,6 +1,8 @@
 """Decision 10: the OpenAPI this service generates matches openapi.yaml, as openapi_contract.py
 defines "match"."""
 
+import copy
+
 import pytest
 from fastapi.testclient import TestClient
 from openapi_contract import contract_view, differences, validator_for
@@ -19,6 +21,13 @@ def test_the_generated_openapi_documents_no_422() -> None:
     assert "422" not in generated["paths"]["/forecast"]["get"]["responses"]
     assert "HTTPValidationError" not in generated["components"]["schemas"]
     assert "ValidationError" not in generated["components"]["schemas"]
+
+
+def test_the_generated_openapi_can_be_asked_for_again() -> None:
+    # FastAPI keeps the document and hands the same one back, so the 422 is removed again from it.
+    app = create_app()
+    first = copy.deepcopy(app.openapi())
+    assert app.openapi() == first
 
 
 def test_response_checks_assert_the_date_time_format() -> None:

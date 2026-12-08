@@ -7,6 +7,10 @@ from support import FORECAST_CACHE, OUTSIDE_CACHE, POINTS_CACHE, Clock
 from weather_proxy.cache import FreshnessCache, freshness
 
 EXPIRES = "Wed, 09 Dec 2026 06:40:59 GMT"
+# RFC 9111 section 1.2.2: what a delta-seconds too large to represent counts as.
+MAX_SECONDS = 2**31
+# More digits than int() converts by default (4300); 400 nines is already too large for a float.
+MANY_DIGITS = 5000
 
 
 @pytest.mark.parametrize(
@@ -35,9 +39,23 @@ EXPIRES = "Wed, 09 Dec 2026 06:40:59 GMT"
         ([("cache-control", "max-age=60"), ("expires", EXPIRES)], 60),
         ([("expires", EXPIRES)], None),
         ([], None),
+        # Digits outside ASCII, as UTF-8 bytes like a server's: not delta-seconds.
+        ([(b"cache-control", "max-age=١٢".encode())], None),
+        ([(b"cache-control", "max-age=６０".encode())], None),
+        ([(b"cache-control", "max-age=²".encode())], None),
+        # Over 2**31 counts as 2**31 (RFC 9111 section 1.2.2), however many digits.
+        ([("cache-control", "max-age=2147483647")], MAX_SECONDS - 1),
+        ([("cache-control", "max-age=2147483648")], MAX_SECONDS),
+        ([("cache-control", "max-age=2147483649")], MAX_SECONDS),
+        ([("cache-control", f"s-maxage={'9' * 400}")], MAX_SECONDS),
+        ([("cache-control", f"max-age={'9' * MANY_DIGITS}")], MAX_SECONDS),
+        ([("cache-control", f"max-age={'0' * MANY_DIGITS}60")], 60),
+        ([("cache-control", "max-age=3600"), ("age", "9" * MANY_DIGITS)], None),
     ],
 )
-def test_freshness(headers: list[tuple[str, str]], seconds: int | None) -> None:
+def test_freshness(
+    headers: list[tuple[str, str]] | list[tuple[bytes, bytes]], seconds: int | None
+) -> None:
     assert freshness(httpx2.Headers(headers)) == seconds
 
 
@@ -52,6 +70,16 @@ def test_a_value_is_kept_until_its_lifetime_runs_out() -> None:
     clock.now = 9.9
     assert cache.get("a") == "A"
     clock.now = 10
+    assert cache.get("a") is None
+
+
+def test_a_lifetime_too_large_to_represent_is_kept_for_2_to_the_31_seconds() -> None:
+    clock = Clock()
+    cache = FreshnessCache[str](4, clock)
+    cache.put("a", "A", httpx2.Headers({"cache-control": f"max-age={'9' * 400}"}))
+    clock.now = MAX_SECONDS - 1
+    assert cache.get("a") == "A"
+    clock.now = MAX_SECONDS
     assert cache.get("a") is None
 
 

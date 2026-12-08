@@ -30,12 +30,13 @@ pnpm --filter @studio/service-catalog typecheck  # mypy, strict
 pnpm --filter @studio/service-catalog lint       # ruff check and ruff format --check
 ```
 
-The root `pnpm test` and `pnpm typecheck` run the first two; both need uv on the PATH.
+The root `pnpm test` and `pnpm typecheck` run the first two, so both need uv 0.11.32 on the PATH (see [Toolchain](../weather-proxy/README.md#toolchain)). The root `pnpm lint` runs Biome, which does not read Python, so ruff runs only through the command above.
 
 - [tests/test_contract.py](tests/test_contract.py): the OpenAPI the service generates matches openapi.yaml.
 - [tests/test_categories.py](tests/test_categories.py): the answer is checked against openapi.yaml with a JSON Schema 2020-12 validator; it is the catalog data, and that data is what the Closet board draws; data that breaks the contract stops the service from starting.
+- [tests/test_toolchain.py](tests/test_toolchain.py): the uv and Python that local runs require are the ones the Dockerfile pins.
 
-The stack, the dependencies and their reasons, what "matches" means, and the choices both services share are in [weather-proxy's README](../weather-proxy/README.md#both-services).
+The toolchain, the stack, the dependencies and their reasons, what "matches" means, and the choices both services share are in [weather-proxy's README](../weather-proxy/README.md#both-services).
 
 ## Choices
 

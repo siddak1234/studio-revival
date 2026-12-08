@@ -110,6 +110,14 @@ def test_the_400_names_the_coordinate(client: TestClient) -> None:
     assert detail == "latitude: Input should be less than or equal to 90"
 
 
+def test_the_400_names_each_coordinate_that_fails(client: TestClient) -> None:
+    detail = get_forecast(client, "longitude=east").json()["detail"]
+    assert detail == (
+        "latitude: Field required; longitude: Input should be a valid number, unable to parse"
+        " string as a number"
+    )
+
+
 def test_answers_404_outside_nws_coverage(client: TestClient, nws: FakeNWS) -> None:
     response = get_forecast(client, "latitude=51.5074&longitude=-0.1278")
     assert response.status_code == 404
@@ -175,6 +183,11 @@ FAILURES: dict[str, Callable[[FakeNWS], None]] = {
     "forecast URL on a lookalike host": points_naming("https://api.weather.gov.example.org/f"),
     "forecast URL over http": points_naming("http://api.weather.gov/gridpoints/TOP/32,81"),
     "forecast URL not a string": points_naming(42),
+    # httpx2 refuses these URLs (InvalidURL) before sending anything.
+    "forecast URL with a control character": points_naming(
+        "https://api.weather.gov/gridpoints/TOP/32,81/fore\x01cast"
+    ),
+    "forecast URL too long to send": points_naming(f"https://api.weather.gov/{'a' * 70000}"),
     "forecast 500": lambda nws: nws.answer(FORECAST_URL, 500, PROBLEM),
     "forecast 404": lambda nws: nws.answer(FORECAST_URL, 404, PROBLEM),
     "forecast not JSON": lambda nws: nws.answer(FORECAST_URL, content=b"{"),
@@ -253,6 +266,19 @@ def test_the_age_nws_reports_counts_against_the_lifetime(
     clock.now = 600
     get_forecast(client, EXAMPLE)
     assert nws.urls() == [POINTS_URL, FORECAST_URL, FORECAST_URL]
+
+
+def test_a_lifetime_too_large_to_represent_counts_as_2_to_the_31_seconds(
+    client: TestClient, nws: FakeNWS, clock: Clock
+) -> None:
+    # RFC 9111 section 1.2.2. Uncapped, this lifetime overflows the cache's float clock: a 500.
+    forever = f"max-age={'9' * 400}"
+    nws.answer(POINTS_URL, body=recorded("nws-points.json"), cache=forever)
+    nws.answer(FORECAST_URL, body=recorded("nws-forecast.json"), cache=forever)
+    for now in [0, 2**31 - 1, 2**31]:
+        clock.now = now
+        assert get_forecast(client, EXAMPLE).status_code == 200
+    assert nws.urls() == [POINTS_URL, FORECAST_URL, POINTS_URL, FORECAST_URL]
 
 
 def test_an_answer_nws_marks_no_store_is_asked_for_again(client: TestClient, nws: FakeNWS) -> None:

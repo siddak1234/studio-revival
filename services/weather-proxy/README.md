@@ -32,11 +32,12 @@ pnpm --filter @studio/service-weather-proxy typecheck  # mypy, strict
 pnpm --filter @studio/service-weather-proxy lint       # ruff check and ruff format --check
 ```
 
-The root `pnpm test` and `pnpm typecheck` run the first two; both need uv on the PATH. The tests never touch the network: NWS is faked with httpx2's `MockTransport`, answering with responses recorded from api.weather.gov (see [tests/support.py](tests/support.py)).
+The root `pnpm test` and `pnpm typecheck` run the first two, so both need uv 0.11.32 on the PATH (see [Toolchain](#toolchain)). The root `pnpm lint` runs Biome, which does not read Python, so ruff runs only through the command above. The tests never touch the network: NWS is faked with httpx2's `MockTransport`, answering with responses recorded from api.weather.gov (see [tests/support.py](tests/support.py)).
 
 - [tests/test_contract.py](tests/test_contract.py): the OpenAPI the service generates matches openapi.yaml (see [The contract test](#the-contract-test)).
 - [tests/test_forecast.py](tests/test_forecast.py): every answer, whatever its status, is checked against openapi.yaml with a JSON Schema 2020-12 validator, formats included; what is asked of NWS, with which headers; each error; the cache.
 - [tests/test_cache.py](tests/test_cache.py): the cache policy, header by header, and its bound.
+- [tests/test_toolchain.py](tests/test_toolchain.py): the uv and Python that local runs require are the ones the Dockerfile pins.
 
 ## Choices
 
@@ -47,19 +48,29 @@ None of these is settled by the plan, a board, an owner decision or the contract
 - **Only api.weather.gov.** The forecast URL NWS names is followed only if it starts with `https://api.weather.gov/`; any other is a 502, and nothing is requested from it.
 - **Values pass through as NWS wrote them**: date-times keep their text and temperatures their integers. Each field is checked against the contract's type (date-times as RFC 3339, numbers finite, no type conversions), so an NWS answer that does not fit is a 502 rather than a response that breaks the contract. No unit conversion: NWS's default units are passed on, and the contract allows F or C.
 - **Headers to NWS.** `User-Agent: studio-revival-weather-proxy`, naming the project and no person (NWS requires a User-Agent, [BAK-03](../../docs/research/findings.md#bak-03)), and `Accept: application/geo+json`, NWS's default format. Neither is configurable.
-- **The cache** keeps each NWS answer for as long as its own `Cache-Control` lets a shared cache keep it ([RFC 9111](https://www.rfc-editor.org/rfc/rfc9111)): `s-maxage`, else `max-age`, less the `Age` header. Answers marked `no-store`, `no-cache` or `private`, and answers with neither lifetime, are not kept; `Expires` and heuristic lifetimes are not read. Only answers the service could use are kept, never a failure. `/points` and the forecast are kept apart, by URL, so the grid lookup is renewed as NWS asks ([BAK-06](../../docs/research/findings.md#bak-06)). With the headers NWS sent on 2026-12-08, a `/points` answer is kept for 24 hours (`s-maxage=86400`) and a forecast for 1 hour (`s-maxage=3600`), which also keeps to NWS's guidance not to request the same location more than once an hour. The cache lives in the process and is lost on restart.
+- **The cache** keeps each NWS answer for as long as its own `Cache-Control` lets a shared cache keep it ([RFC 9111](https://www.rfc-editor.org/rfc/rfc9111)): `s-maxage`, else `max-age`, less the `Age` header. A number of seconds over 2^31 (about 68 years) counts as 2^31, as RFC 9111 section 1.2.2 says, however many digits it has. Answers marked `no-store`, `no-cache` or `private`, and answers with neither lifetime, are not kept; `Expires` and heuristic lifetimes are not read. Only answers the service could use are kept, never a failure. `/points` and the forecast are kept apart, by URL, so the grid lookup is renewed as NWS asks ([BAK-06](../../docs/research/findings.md#bak-06)). With the headers NWS sent on 2026-12-08, a `/points` answer is kept for 24 hours (`s-maxage=86400`) and a forecast for 1 hour (`s-maxage=3600`), which also keeps to NWS's guidance not to request the same location more than once an hour. The cache lives in the process and is lost on restart.
 - **The cache holds at most 128 answers of each kind**; when full, expired answers go first, then the oldest. A mirror needs one of each; the bound stops points chosen by callers from growing memory without limit.
-- **No retry.** NWS's rate limit is unpublished and proxies hit it more often ([BAK-05](../../docs/research/findings.md#bak-05)); the cache keeps repeat calls away from NWS, and a failure is a 502 that the caller may retry. Each request to NWS has httpx2's default timeout, 5 seconds.
-- **400 instead of FastAPI's 422.** FastAPI answers a parameter that fails validation with 422, and documents that 422 on every operation with parameters; FastAPI 0.165.2 has no setting to stop it. This service answers those with the contract's 400, and removes the 422 that FastAPI writes into the OpenAPI it generates ([weather_proxy/app.py](weather_proxy/app.py)).
+- **No retry.** NWS's rate limit is unpublished and proxies hit it more often ([BAK-05](../../docs/research/findings.md#bak-05)); the cache keeps repeat calls away from NWS, and a failure is a 502 that the caller may retry.
+- **httpx2's default timeouts.** Each wait on NWS (to connect, for each read, for each write, and for a free connection) gives up after 5 seconds, and the forecast is then a 502. They limit each wait, not a whole request: an NWS that answers slowly can hold a forecast for longer, and a forecast that is not cached makes two requests to NWS, one after the other. The service sets no overall time limit.
+- **400 instead of FastAPI's 422.** FastAPI answers a parameter that fails validation with 422, and documents that 422 on every operation with parameters; FastAPI 0.165.2 has no setting to stop it. This service answers those with the contract's 400, its `detail` naming each parameter that failed, and removes the 422 and the two schemas it refers to from the OpenAPI that FastAPI generates ([weather_proxy/app.py](weather_proxy/app.py)).
 - **Problem documents** have no `type`, so their `title` is the HTTP status phrase (RFC 9457, section 4.2.1); `detail` says what went wrong.
 
 ## Both services
 
 This section covers [catalog](../catalog/README.md) too.
 
+### Toolchain
+
+"Pinned toolchains" (plan p. 9). Each service pins:
+
+- **uv 0.11.32**, the uv that wrote `uv.lock`: `pyproject.toml` requires it (`[tool.uv] required-version = "==0.11.32"`), so any other uv stops with an error, and the Dockerfile copies the same uv into the image. uv's installer can install a given version ([uv's installation docs](https://docs.astral.sh/uv/getting-started/installation/)).
+- **Python 3.13** (`requires-python = "==3.13.*"`; FastAPI 0.165.2 needs 3.11 or later). The images pin the patch, CPython 3.13.18. Local runs pin only the minor version: they use whichever CPython 3.13 uv finds, or downloads when there is none, so their patch can differ from the images'. This is a choice. uv 0.11.32 installs CPython only up to 3.13.14, and Docker Hub's `python:3.13.14-slim-trixie` was last updated on 2026-08-07 while `python:3.13.18-slim-trixie` was updated on 2026-11-28, so pinning both to 3.13.14 would trade the images' later fixes for a match. Once the pinned uv can install the images' patch, a `.python-version` file naming it in each service would pin local runs too.
+
+The Dockerfiles pin both images by digest: `python:3.13.18-slim-trixie` and `ghcr.io/astral-sh/uv:0.11.32`, each for linux/amd64 and linux/arm64. [tests/test_toolchain.py](tests/test_toolchain.py) checks that `required-version` and `requires-python` agree with them. The first time uv runs in a service, it creates `.venv` from `uv.lock`, so it needs the network unless uv's cache already holds the packages and a CPython 3.13 is installed.
+
 ### Stack and dependencies
 
-Python 3.13 (`requires-python = "==3.13.*"`; FastAPI 0.165.2 needs 3.11 or later), managed with uv. Each service is a uv project that is not installed as a package (`[tool.uv] package = false`): its code is one folder next to `pyproject.toml`, and its exact versions are in `pyproject.toml` and `uv.lock`, both committed.
+Each service is a uv project that is not installed as a package (`[tool.uv] package = false`): its code is one folder next to `pyproject.toml`, and its exact versions are in `pyproject.toml` and `uv.lock`, both committed.
 
 | Dependency | Version | Where | Reason |
 |---|---|---|---|
@@ -72,9 +83,7 @@ Python 3.13 (`requires-python = "==3.13.*"`; FastAPI 0.165.2 needs 3.11 or later
 | rfc3339-validator | 0.1.4 | weather-proxy's tests | jsonschema checks the `date-time` format only when this is installed. |
 | pyyaml | 6.0.4 | tests | Reads openapi.yaml. |
 | mypy | 2.4.1 | checks | Strict type check of the service code, as the TypeScript side is strict. |
-| ruff | 0.17.6 | checks | Lint and format check for Python; Biome checks only the JSON here. |
-
-The Dockerfiles pin `python:3.13.18-slim-trixie` and `ghcr.io/astral-sh/uv:0.11.32` (the uv that wrote `uv.lock`) by digest. Both images cover linux/amd64 and linux/arm64.
+| ruff | 0.17.6 | checks | Lint and format check for Python, which Biome, the repository's linter, does not read. |
 
 ### The contract test
 
@@ -84,7 +93,8 @@ Decision 10: "once a FastAPI service exists, a test checks that the OpenAPI it g
 
 - **The generated OpenAPI is not served**, nor are FastAPI's `/docs` and `/redoc` pages: the file is the contract (decision 10), and each service answers only its contract's paths. A path or method outside the contract gets FastAPI's default answer.
 - **No CORS headers.** The mock services in `tooling/preview` answer with `Access-Control-Allow-Origin: *` because the home view runs on another port. Whether the web app calls these services across origins, or through a same-origin proxy, is not settled, so neither service sends CORS headers yet.
-- **The contract test's helper is in both services**, as identical files: `tests/openapi_contract.py` and `tests/test_openapi_contract.py`. A place both could share would be outside this track's folders.
+- **Local runs pin Python's minor version, not its patch**; [Toolchain](#toolchain) says why.
+- **The test helpers are in both services**, as identical files: `tests/openapi_contract.py`, `tests/test_openapi_contract.py` and `tests/test_toolchain.py`. A place both could share would be outside this track's folders.
 - **Lint and type check**: ruff and mypy (strict) on the service code; the tests are run, not type-checked.
 - **pnpm wiring**: `services/*` is in `pnpm-workspace.yaml`, and each service's `package.json` runs its checks through uv, so the root `pnpm test` and `pnpm typecheck` include them. `pnpm-lock.yaml` lists the two services, with no dependencies.
 - **Versions**: the projects are `0.0.0`, like the workspace's packages; the API version is the contract's `info.version`, 1.0.0.

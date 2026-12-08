@@ -21,6 +21,8 @@ dev = [
 ]
 
 [tool.uv]
+# The uv that wrote uv.lock and that the Dockerfile copies in; README.md says why it is pinned.
+required-version = "==0.11.32"
 package = false
 
 [tool.pytest.ini_options]

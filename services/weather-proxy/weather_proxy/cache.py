@@ -8,6 +8,9 @@ from collections.abc import Callable
 import httpx2
 
 _NOT_STORED = frozenset({"no-store", "no-cache", "private"})
+# RFC 9111 section 1.2.2: a delta-seconds too large to represent counts as 2**31 seconds (about 68
+# years). Capping every value there keeps it within int()'s digit limit and the clock's floats.
+_MAX_SECONDS = 2**31
 
 
 def freshness(headers: httpx2.Headers) -> int | None:
@@ -16,7 +19,8 @@ def freshness(headers: httpx2.Headers) -> int | None:
     The lifetime is s-maxage, else max-age (RFC 9111 section 4.2.1), less the Age header (4.2.3).
     A response marked no-store, no-cache or private is not stored, and neither is one without
     s-maxage or max-age: Expires and heuristic lifetimes are not read. A directive given twice
-    counts once, the first time (4.2.1). An invalid number means the response is not stored.
+    counts once, the first time (4.2.1). An invalid number means the response is not stored, and
+    a number over 2**31 counts as 2**31 (1.2.2).
     """
     directives: dict[str, str | None] = {}
     for item in ",".join(headers.get_list("cache-control")).split(","):
@@ -38,8 +42,14 @@ def freshness(headers: httpx2.Headers) -> int | None:
 
 
 def _seconds(text: str | None) -> int | None:
-    """RFC 9111's delta-seconds: one or more ASCII digits."""
-    return int(text) if text is not None and text.isascii() and text.isdigit() else None
+    """RFC 9111's delta-seconds, one or more ASCII digits, capped at 2**31."""
+    if text is None or not (text.isascii() and text.isdigit()):
+        return None
+    digits = text.lstrip("0") or "0"
+    # More significant digits than 2**31 has means a larger number, without converting it.
+    if len(digits) > len(str(_MAX_SECONDS)):
+        return _MAX_SECONDS
+    return min(int(digits), _MAX_SECONDS)
 
 
 class FreshnessCache[V]:
