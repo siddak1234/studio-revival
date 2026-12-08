@@ -1,3 +1,5 @@
+import { createServer, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import {
   CapabilityClient,
@@ -13,6 +15,7 @@ import { discoverApps } from '@studio/config/app-registry'
 import { describe, expect, it } from 'vitest'
 import {
   createMockHost,
+  fetchFeed,
   isCapabilityMessage,
   isControlMessage,
   type MockHost,
@@ -24,6 +27,7 @@ const manifests: AppManifest[] = [
   { id: 'clock', label: 'Clock', capabilities: ['storage', 'speaker', 'camera', 'display'] },
   { id: 'weather', label: 'Weather', capabilities: ['storage'] },
   { id: 'calendar', label: 'Calendar', capabilities: [] },
+  { id: 'agenda', label: 'Agenda', capabilities: ['settings', 'calendar'] },
 ]
 
 /** Wires one end of a memory pair to a host session, checking everything the host sends. */
@@ -49,8 +53,31 @@ function inbox(transport: Transport) {
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
-const newHost = (list: readonly AppManifest[] = manifests) =>
-  createMockHost({ manifests: () => list, pairingToken: DEV_PAIRING_TOKEN })
+const newHost = (
+  list: readonly AppManifest[] = manifests,
+  feed?: (url: string, limit: number) => Promise<string>,
+) =>
+  createMockHost({
+    manifests: () => list,
+    pairingToken: DEV_PAIRING_TOKEN,
+    ...(feed === undefined ? {} : { fetchFeed: feed }),
+  })
+
+/**
+ * A calendar feed in memory, as glass-host's FakeFeed: each fetch answers with `feeds`'s text for
+ * the address, or fails. Records each address it was asked for.
+ */
+function fakeFeed(feeds: Record<string, string> = {}) {
+  const fetched: string[] = []
+  const fetch = async (url: string, limit: number) => {
+    fetched.push(url)
+    const text = feeds[url]
+    if (text === undefined) throw new Error(`no feed at ${url}`)
+    if (text.length > limit) throw new Error('the calendar is longer than the host takes')
+    return text
+  }
+  return { fetch, fetched }
+}
 
 describe('mock Capability API', () => {
   it('serves what an app manifest lists and denies the rest', async () => {
@@ -179,11 +206,11 @@ describe('mock Capability API', () => {
     expect(closed).toBe(true)
   })
 
-  it('answers all 11 operations by the schema for an app that lists every capability', async () => {
+  it('answers all 13 operations by the schema for an app that lists every capability', async () => {
     const all: AppManifest = {
       id: 'kitchen-sink',
       label: 'Kitchen sink',
-      capabilities: ['camera', 'mic', 'display', 'storage', 'speaker'],
+      capabilities: ['camera', 'mic', 'display', 'storage', 'speaker', 'settings', 'calendar'],
     }
     const host = newHost([all])
     const transport = attach(host, 'ui')
@@ -203,6 +230,12 @@ describe('mock Capability API', () => {
     await expect(client.storage.remove('k')).resolves.toBeUndefined()
     await expect(client.speaker.getVolume()).resolves.toBe(0.5)
     await expect(client.speaker.setVolume(0.2)).resolves.toBe(0.2)
+    await expect(client.settings.get('calendarLink')).resolves.toBeNull()
+    // Unavailable until the phone remote sets a calendar link.
+    await expect(client.calendar.feed()).rejects.toMatchObject({
+      code: 'unavailable',
+      message: 'no calendar link is set: add it on the phone remote',
+    })
     await tick()
     expect(events.filter((m) => (m as { kind: string }).kind === 'event')).toEqual([
       { kind: 'event', topic: 'camera', data: granted },
@@ -374,6 +407,178 @@ describe('mock Control protocol', () => {
     )
     expect(error).toBeInstanceOf(ControlDeniedError)
     expect(error).toMatchObject({ reason: 'bad-token' })
+  })
+})
+
+describe('mock settings and calendar feed', () => {
+  it("keeps a paired remote's calendar link, webcal read as https, and tells the UIs that list settings", async () => {
+    const host = newHost()
+    const agenda = attach(host, 'ui')
+    await CapabilityClient.connect(agenda, 'agenda')
+    const clock = attach(host, 'ui')
+    await CapabilityClient.connect(clock, 'clock')
+    const toAgenda = inbox(agenda)
+    const toClock = inbox(clock)
+    const remote = await ControlClient.connect(attach(host, 'remote'), DEV_PAIRING_TOKEN)
+    remote.setSetting('calendarLink', 'webcal://p01-caldav.example.com/published/2/abc')
+    await tick()
+    await tick()
+    const link = { key: 'calendarLink', value: 'https://p01-caldav.example.com/published/2/abc' }
+    expect(toAgenda).toEqual([{ kind: 'event', topic: 'settings', data: link }])
+    expect(toClock).toEqual([])
+    const reader = await CapabilityClient.connect(attach(host, 'ui'), 'agenda')
+    await expect(reader.settings.get('calendarLink')).resolves.toBe(link.value)
+  })
+
+  it('refuses a setting before pairing, ignores a link it would not fetch, and clears on null', async () => {
+    const host = newHost()
+    const agenda = attach(host, 'ui')
+    await CapabilityClient.connect(agenda, 'agenda')
+    const toAgenda = inbox(agenda)
+    const early = attach(host, 'remote')
+    const toEarly = inbox(early)
+    early.send({ kind: 'setting', key: 'calendarLink', value: 'https://example.com/a.ics' })
+    await tick()
+    expect(toEarly).toEqual([{ kind: 'denied', reason: 'not-paired' }])
+    const paired = await ControlClient.connect(attach(host, 'remote'), DEV_PAIRING_TOKEN)
+    paired.setSetting('calendarLink', 'ftp://example.com/a.ics')
+    paired.setSetting('calendarLink', 'https://example.com/a.ics')
+    paired.setSetting('calendarLink', null)
+    await tick()
+    await tick()
+    expect(toAgenda).toEqual([
+      {
+        kind: 'event',
+        topic: 'settings',
+        data: { key: 'calendarLink', value: 'https://example.com/a.ics' },
+      },
+      { kind: 'event', topic: 'settings', data: { key: 'calendarLink', value: null } },
+    ])
+  })
+
+  it('answers calendar feed with the feed at the link, and unavailable without one or when it fails', async () => {
+    const text = 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'
+    const feed = fakeFeed({ 'https://example.com/a.ics': text })
+    const host = newHost(manifests, feed.fetch)
+    const agenda = await CapabilityClient.connect(attach(host, 'ui'), 'agenda')
+    await expect(agenda.calendar.feed()).rejects.toMatchObject({
+      code: 'unavailable',
+      message: 'no calendar link is set: add it on the phone remote',
+    })
+    const remote = await ControlClient.connect(attach(host, 'remote'), DEV_PAIRING_TOKEN)
+    remote.setSetting('calendarLink', 'https://example.com/a.ics')
+    await tick()
+    await expect(agenda.calendar.feed()).resolves.toBe(text)
+    remote.setSetting('calendarLink', 'https://example.com/gone.ics')
+    await tick()
+    await expect(agenda.calendar.feed()).rejects.toMatchObject({
+      code: 'unavailable',
+      message: 'the calendar could not be fetched: no feed at https://example.com/gone.ics',
+    })
+    expect(feed.fetched).toEqual(['https://example.com/a.ics', 'https://example.com/gone.ics'])
+  })
+
+  it('answers nothing for a feed that arrives after its socket closed', async () => {
+    let answer: (text: string) => void = () => {}
+    const host = newHost(manifests, () => new Promise((resolve) => (answer = resolve)))
+    const remote = await ControlClient.connect(attach(host, 'remote'), DEV_PAIRING_TOKEN)
+    remote.setSetting('calendarLink', 'https://example.com/a.ics')
+    await tick()
+    const [client, server] = memoryPair()
+    const sent: unknown[] = []
+    const session = host.connectUi({ send: (message) => sent.push(message), close: () => {} })
+    server.onMessage((message) => session.receive(message))
+    client.send({ kind: 'hello', protocol: 'capability', version: 1, app: 'agenda' })
+    client.send({ kind: 'request', id: '1', app: 'agenda', capability: 'calendar', op: 'feed' })
+    await tick()
+    session.close()
+    answer('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n')
+    await tick()
+    expect(sent).toEqual([{ kind: 'welcome', version: 1 }])
+  })
+})
+
+describe('fetchFeed', () => {
+  /** A feed server on the loopback address; `use` runs with its address, and the server stops after. */
+  async function withFeedServer(
+    answer: (response: ServerResponse) => void,
+    use: (url: string) => Promise<void>,
+  ) {
+    const server = createServer((_, response) => answer(response))
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      await use(`http://127.0.0.1:${(server.address() as AddressInfo).port}/a.ics`)
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+  }
+
+  it('reads a feed as UTF-8, a byte order mark included, as glass-host does', async () => {
+    const text = '\uFEFFBEGIN:VCALENDAR\r\nSUMMARY:Café ☕\r\nEND:VCALENDAR\r\n'
+    await withFeedServer(
+      (response) => response.end(text),
+      async (url) => expect(await fetchFeed(url, 1000)).toBe(text),
+    )
+  })
+
+  it('fails on an answer other than 2xx', async () => {
+    await withFeedServer(
+      (response) => {
+        response.statusCode = 404
+        response.end()
+      },
+      (url) =>
+        expect(fetchFeed(url, 1000)).rejects.toThrow("the calendar's server answered HTTP 404"),
+    )
+  })
+
+  it('gives up once the whole fetch passes its deadline, however slowly the server sends', async () => {
+    let drip: ReturnType<typeof setInterval> | undefined
+    await withFeedServer(
+      (response) => {
+        response.writeHead(200)
+        // A byte every 50 ms: each arrives quickly, and the feed never ends.
+        drip = setInterval(() => response.write('A'), 50)
+        response.on('close', () => clearInterval(drip))
+      },
+      async (url) => {
+        const started = Date.now()
+        await expect(fetchFeed(url, 1000, 300)).rejects.toThrow(
+          "the calendar's server took too long",
+        )
+        expect(Date.now() - started).toBeLessThan(3000)
+      },
+    )
+    clearInterval(drip)
+  })
+
+  it('stops reading a feed once it passes the limit', async () => {
+    const endless = 64 * 1024 * 1024
+    let written = 0
+    let stopped = () => {}
+    const hungUp = new Promise<void>((resolve) => (stopped = resolve))
+    const chunk = Buffer.alloc(8192, 'A')
+    await withFeedServer(
+      (response) => {
+        response.on('close', () => stopped())
+        const write = () => {
+          while (written < endless) {
+            written += chunk.length
+            if (!response.write(chunk)) return void response.once('drain', write)
+          }
+          response.end()
+        }
+        write()
+      },
+      async (url) => {
+        await expect(fetchFeed(url, 100_000)).rejects.toThrow(
+          'the calendar is longer than the host takes',
+        )
+        await hungUp
+      },
+    )
+    expect(written).toBeLessThan(endless)
   })
 })
 

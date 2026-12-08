@@ -1,9 +1,25 @@
-import { type ControlClient, connectWebSocket, type Input, type Transport } from '@studio/bridge'
+import {
+  type ControlClient,
+  connectWebSocket,
+  type Input,
+  type SettingKey,
+  type Transport,
+} from '@studio/bridge'
 import { readLink } from './link.ts'
 import { pair } from './pair.ts'
 
-/** Draws the remote: whether the mirror has welcomed it, and where a control's input goes. */
-export type Render = (connected: boolean, send: (input: Input) => void) => void
+/** Writes one of the mirror's settings, or clears it with null (ControlClient.setSetting). */
+export type SetSetting = (key: SettingKey, value: string | null) => void
+
+/**
+ * Draws the remote: whether the mirror has welcomed it, where a control's input goes, and where a
+ * setting goes.
+ */
+export type Render = (
+  connected: boolean,
+  send: (input: Input) => void,
+  setSetting: SetSetting,
+) => void
 
 /** Where input goes while the remote is not connected. */
 const nowhere = () => undefined
@@ -11,7 +27,7 @@ const nowhere = () => undefined
 /**
  * Connects the remote and says what to draw; main.tsx draws it. It draws "Not connected" at once,
  * with input going nowhere, then reads the link from `search`, the remote's query string. Once the
- * mirror welcomes the remote, it draws "Connected", with each input sent to the mirror. With no
+ * mirror welcomes the remote, it draws "Connected", with each input and setting sent to the mirror. With no
  * usable link, or when the socket fails or the mirror refuses or does not answer, it stays "Not
  * connected", logs why to the console and does not try again (README.md, Choices). If the
  * connection later drops, it draws "Not connected" again, with input going nowhere, and logs it.
@@ -22,7 +38,7 @@ export async function start(
   render: Render,
   open: (url: string) => Promise<Transport> = connectWebSocket,
 ): Promise<void> {
-  render(false, nowhere)
+  render(false, nowhere, nowhere)
   const link = readLink(search)
   if (!link) {
     console.error(
@@ -41,10 +57,16 @@ export async function start(
   client.onClose(() => {
     connected = false
     console.error('Not connected to the mirror:', 'the connection ended')
-    render(false, nowhere)
+    render(false, nowhere, nowhere)
   })
   // A press drawn before the "Not connected" redraw lands goes nowhere too.
-  render(true, (input) => {
-    if (connected) client.send(input)
-  })
+  render(
+    true,
+    (input) => {
+      if (connected) client.send(input)
+    },
+    (key, value) => {
+      if (connected) client.setSetting(key, value)
+    },
+  )
 }

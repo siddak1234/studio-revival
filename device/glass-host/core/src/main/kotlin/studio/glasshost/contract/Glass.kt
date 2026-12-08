@@ -237,6 +237,69 @@ object StorageKey {
         checkString(element.string(at), at, pattern = STORAGE_KEY_PATTERN)
 }
 
+/** The host's settings, which only a paired phone remote writes (ControlSetting): calendarLink is the private address of the owner's calendar feed (owner's decisions, 2026-12-08). */
+enum class SettingKey(val json: String) {
+    CALENDAR_LINK("calendarLink"),
+    ;
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): SettingKey {
+            val value = element.string(at)
+            return entries.firstOrNull { it.json == value }
+                ?: throw ContractViolation(at, "must be equal to one of the allowed values")
+        }
+    }
+}
+
+data class Setting(
+    val key: SettingKey,
+    /** null when the setting is not set. */
+    val value: String?,
+) {
+    init {
+        if (value != null) checkString(value, "/value", maxLength = 300)
+    }
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("key", key.json)
+        put("value", value)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): Setting {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "key", "value")
+            return Setting(
+                key = SettingKey.fromJson(o.field(at, "key"), "$at/key"),
+                value = o.field(at, "value").stringOrNull("$at/value")?.let { checkString(it, "$at/value", maxLength = 300) },
+            )
+        }
+    }
+}
+
+data class CalendarFeed(
+    /** The calendar feed (iCalendar, RFC 5545) at the owner's calendar link, fetched by the host, since the feed's server lets no page read it. The host refuses a feed longer than this. */
+    val text: String,
+) {
+    init {
+        checkString(text, "/text", maxLength = 4194304)
+    }
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("text", text)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): CalendarFeed {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "text")
+            return CalendarFeed(
+                text = checkString(o.field(at, "text").string("$at/text"), "$at/text", maxLength = 4194304),
+            )
+        }
+    }
+}
+
 /** The first message on a socket. It names the one app that socket speaks for; the page says which app it is, and with one web bundle (decision 14) the host cannot check that claim. The host answers welcome, or CapabilityDenied when it cannot accept the hello, and closes a socket that says hello again, whatever that hello holds. */
 data class CapabilityHello(
     val app: String,
@@ -329,6 +392,8 @@ sealed interface CapabilityRequest : CapabilityMessage {
                 listOf(JsonPrimitive("storage"), JsonPrimitive("remove")) -> StorageRemoveRequest.fromJson(o, at)
                 listOf(JsonPrimitive("speaker"), JsonPrimitive("getVolume")) -> SpeakerGetVolumeRequest.fromJson(o, at)
                 listOf(JsonPrimitive("speaker"), JsonPrimitive("setVolume")) -> SpeakerSetVolumeRequest.fromJson(o, at)
+                listOf(JsonPrimitive("settings"), JsonPrimitive("get")) -> SettingsGetRequest.fromJson(o, at)
+                listOf(JsonPrimitive("calendar"), JsonPrimitive("feed")) -> CalendarFeedRequest.fromJson(o, at)
                 else -> throw ContractViolation(at, "must match exactly one schema in oneOf")
             }
         }
@@ -816,6 +881,99 @@ data class SpeakerSetVolumeRequest(
     }
 }
 
+data class SettingsGetRequest(
+    override val id: String,
+    override val app: String,
+    val args: SettingsGetRequestArgs,
+) : CapabilityRequest {
+    override val kind: String get() = "request"
+    override val capability: String get() = "settings"
+    override val op: String get() = "get"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "request")
+        put("id", id)
+        put("app", app)
+        put("capability", "settings")
+        put("op", "get")
+        put("args", args.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): SettingsGetRequest {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "app", "capability", "op", "args")
+            o.constant(at, "kind", JsonPrimitive("request"))
+            o.constant(at, "capability", JsonPrimitive("settings"))
+            o.constant(at, "op", JsonPrimitive("get"))
+            return SettingsGetRequest(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
+                args = SettingsGetRequestArgs.fromJson(o.field(at, "args"), "$at/args"),
+            )
+        }
+    }
+}
+
+data class SettingsGetRequestArgs(
+    val key: SettingKey,
+) {
+    fun toJson(): JsonObject = buildJsonObject {
+        put("key", key.json)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): SettingsGetRequestArgs {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "key")
+            return SettingsGetRequestArgs(
+                key = SettingKey.fromJson(o.field(at, "key"), "$at/key"),
+            )
+        }
+    }
+}
+
+data class CalendarFeedRequest(
+    override val id: String,
+    override val app: String,
+) : CapabilityRequest {
+    override val kind: String get() = "request"
+    override val capability: String get() = "calendar"
+    override val op: String get() = "feed"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "request")
+        put("id", id)
+        put("app", app)
+        put("capability", "calendar")
+        put("op", "feed")
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): CalendarFeedRequest {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "app", "capability", "op")
+            o.constant(at, "kind", JsonPrimitive("request"))
+            o.constant(at, "capability", JsonPrimitive("calendar"))
+            o.constant(at, "op", JsonPrimitive("feed"))
+            return CalendarFeedRequest(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
+            )
+        }
+    }
+}
+
 sealed interface CapabilityResponse : CapabilityMessage {
     val id: String
     val ok: Boolean
@@ -852,6 +1010,8 @@ sealed interface CapabilitySuccess : CapabilityResponse {
                 listOf(JsonPrimitive("storage"), JsonPrimitive("remove")) -> StorageRemoveResponse.fromJson(o, at)
                 listOf(JsonPrimitive("speaker"), JsonPrimitive("getVolume")) -> SpeakerGetVolumeResponse.fromJson(o, at)
                 listOf(JsonPrimitive("speaker"), JsonPrimitive("setVolume")) -> SpeakerSetVolumeResponse.fromJson(o, at)
+                listOf(JsonPrimitive("settings"), JsonPrimitive("get")) -> SettingsGetResponse.fromJson(o, at)
+                listOf(JsonPrimitive("calendar"), JsonPrimitive("feed")) -> CalendarFeedResponse.fromJson(o, at)
                 else -> throw ContractViolation(at, "must match exactly one schema in oneOf")
             }
         }
@@ -1276,6 +1436,82 @@ data class SpeakerSetVolumeResponse(
     }
 }
 
+data class SettingsGetResponse(
+    override val id: String,
+    val result: Setting,
+) : CapabilitySuccess {
+    override val kind: String get() = "response"
+    override val ok: Boolean get() = true
+    override val capability: String get() = "settings"
+    override val op: String get() = "get"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "response")
+        put("id", id)
+        put("ok", true)
+        put("capability", "settings")
+        put("op", "get")
+        put("result", result.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): SettingsGetResponse {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "ok", "capability", "op", "result")
+            o.constant(at, "kind", JsonPrimitive("response"))
+            o.constant(at, "ok", JsonPrimitive(true))
+            o.constant(at, "capability", JsonPrimitive("settings"))
+            o.constant(at, "op", JsonPrimitive("get"))
+            return SettingsGetResponse(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                result = Setting.fromJson(o.field(at, "result"), "$at/result"),
+            )
+        }
+    }
+}
+
+data class CalendarFeedResponse(
+    override val id: String,
+    val result: CalendarFeed,
+) : CapabilitySuccess {
+    override val kind: String get() = "response"
+    override val ok: Boolean get() = true
+    override val capability: String get() = "calendar"
+    override val op: String get() = "feed"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "response")
+        put("id", id)
+        put("ok", true)
+        put("capability", "calendar")
+        put("op", "feed")
+        put("result", result.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): CalendarFeedResponse {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "ok", "capability", "op", "result")
+            o.constant(at, "kind", JsonPrimitive("response"))
+            o.constant(at, "ok", JsonPrimitive(true))
+            o.constant(at, "capability", JsonPrimitive("calendar"))
+            o.constant(at, "op", JsonPrimitive("feed"))
+            return CalendarFeedResponse(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                result = CalendarFeed.fromJson(o.field(at, "result"), "$at/result"),
+            )
+        }
+    }
+}
+
 data class CapabilityFailure(
     override val id: String,
     val error: CapabilityFailureError,
@@ -1365,6 +1601,7 @@ sealed interface CapabilityEvent : CapabilityMessage {
                 JsonPrimitive("mic") -> MicEvent.fromJson(o, at)
                 JsonPrimitive("display") -> DisplayEvent.fromJson(o, at)
                 JsonPrimitive("speaker") -> SpeakerEvent.fromJson(o, at)
+                JsonPrimitive("settings") -> SettingsEvent.fromJson(o, at)
                 else -> throw ContractViolation(at, "must match exactly one schema in oneOf")
             }
         }
@@ -1492,6 +1729,32 @@ data class SpeakerEvent(
             o.constant(at, "topic", JsonPrimitive("speaker"))
             return SpeakerEvent(
                 data = Volume.fromJson(o.field(at, "data"), "$at/data"),
+            )
+        }
+    }
+}
+
+/** A setting the phone remote has just written. */
+data class SettingsEvent(
+    val data: Setting,
+) : CapabilityEvent {
+    override val kind: String get() = "event"
+    override val topic: String get() = "settings"
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "event")
+        put("topic", "settings")
+        put("data", data.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): SettingsEvent {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "topic", "data")
+            o.constant(at, "kind", JsonPrimitive("event"))
+            o.constant(at, "topic", JsonPrimitive("settings"))
+            return SettingsEvent(
+                data = Setting.fromJson(o.field(at, "data"), "$at/data"),
             )
         }
     }
@@ -1650,6 +1913,36 @@ data class ControlInputMessage(
     }
 }
 
+/** Remote to host, once paired: writes one of the host's settings, or clears it with null. The host keeps it on the device and tells the UIs whose manifest lists settings (SettingsEvent). A calendarLink is an http, https or webcal address in printable ASCII, as Google's and iCloud's are (calendarFeedUrl in packages/bridge and glass-host); the host reads webcal as https and ignores anything else. */
+data class ControlSetting(
+    val key: SettingKey,
+    val value: String?,
+) : ControlMessage {
+    override val kind: String get() = "setting"
+
+    init {
+        if (value != null) checkString(value, "/value", minLength = 1, maxLength = 300)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "setting")
+        put("key", key.json)
+        put("value", value)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): ControlSetting {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "key", "value")
+            o.constant(at, "kind", JsonPrimitive("setting"))
+            return ControlSetting(
+                key = SettingKey.fromJson(o.field(at, "key"), "$at/key"),
+                value = o.field(at, "value").stringOrNull("$at/value")?.let { checkString(it, "$at/value", minLength = 1, maxLength = 300) },
+            )
+        }
+    }
+}
+
 /** The host's refusal. To a first hello, after which the host closes the socket: version, the hello is for this protocol but names another version number; bad-token, the hello's only fault is its pairing token, which is missing, malformed or wrong; invalid, any other hello that does not match ControlHello, for example another protocol, no version, or a token with another fault beside it. To input: not-paired, the socket has had no welcome. After welcome the host sends the remote nothing: a second hello closes the socket. */
 data class ControlDenied(
     val reason: ControlDeniedReason,
@@ -1703,6 +1996,7 @@ sealed interface ControlMessage {
                 JsonPrimitive("input") -> ControlInputMessage.fromJson(o, at)
                 JsonPrimitive("welcome") -> Welcome.fromJson(o, at)
                 JsonPrimitive("denied") -> ControlDenied.fromJson(o, at)
+                JsonPrimitive("setting") -> ControlSetting.fromJson(o, at)
                 else -> throw ContractViolation(at, "must match exactly one schema in oneOf")
             }
         }

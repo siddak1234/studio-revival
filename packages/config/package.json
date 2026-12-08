@@ -9,6 +9,7 @@
     "./app-registry": "./vite/app-registry.ts",
     "./app-manifest": "./vite/app-manifest.ts",
     "./dev-ports": "./vite/dev-ports.ts",
+    "./licenses": "./vite/licenses.ts",
     "./app-manifest.schema.json": "./app-manifest.schema.json"
   },
   "scripts": {

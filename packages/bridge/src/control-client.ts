@@ -1,4 +1,11 @@
-import type { ControlDenied, ControlHello, ControlInputMessage, Input } from './generated/glass.ts'
+import type {
+  ControlDenied,
+  ControlHello,
+  ControlInputMessage,
+  ControlSetting,
+  Input,
+  SettingKey,
+} from './generated/glass.ts'
 import type { Transport } from './transport.ts'
 
 export type ControlDeniedReason = ControlDenied['reason']
@@ -90,6 +97,13 @@ export class ControlClient {
   send(input: Input): void {
     if (this.#closed) throw new Error('the remote is not connected to the mirror')
     const message: ControlInputMessage = { kind: 'input', input }
+    this.#transport.send(message)
+  }
+
+  /** Writes one of the mirror's settings, or clears it with null. Throws once the session has ended. */
+  setSetting(key: SettingKey, value: string | null): void {
+    if (this.#closed) throw new Error('the remote is not connected to the mirror')
+    const message: ControlSetting = { kind: 'setting', key, value }
     this.#transport.send(message)
   }
 

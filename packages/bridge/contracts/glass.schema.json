@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "glass.schema.json",
   "title": "GlassContracts",
-  "description": "The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. Framing: every message is one JSON object in one UTF-8 text frame; the host closes a socket that sends a binary frame with code 1003, and the clients close a socket that sends them one. A message is at most 1,048,576 bytes on /ui and 4,096 bytes on /remote; the host closes a socket that sends a larger one with code 1009. The host gives the page the /ui address in its ?bridge= query parameter: ws://127.0.0.1:<port>/ui on the glass (Phase 0 choice). This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.",
+  "description": "The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. Framing: every message is one JSON object in one UTF-8 text frame; the host closes a socket that sends a binary frame with code 1003, and the clients close a socket that sends them one. A message to the host is at most 1,048,576 bytes on /ui and 4,096 bytes on /remote; the host closes a socket that sends a larger one with code 1009. A message from the host is bounded by the string limits alone; a calendar feed is the longest. The host gives the page the /ui address in its ?bridge= query parameter: ws://127.0.0.1:<port>/ui on the glass (Phase 0 choice). This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.",
   "$defs": {
     "AppId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64 },
     "RequestId": { "type": "string", "minLength": 1, "maxLength": 64 },
@@ -79,6 +79,37 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9._-]{1,128}$"
     },
+    "SettingKey": {
+      "description": "The host's settings, which only a paired phone remote writes (ControlSetting): calendarLink is the private address of the owner's calendar feed (owner's decisions, 2026-12-08).",
+      "enum": ["calendarLink"]
+    },
+    "Setting": {
+      "title": "Setting",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "value"],
+      "properties": {
+        "key": { "$ref": "#/$defs/SettingKey" },
+        "value": {
+          "description": "null when the setting is not set.",
+          "type": ["string", "null"],
+          "maxLength": 300
+        }
+      }
+    },
+    "CalendarFeed": {
+      "title": "CalendarFeed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": {
+          "description": "The calendar feed (iCalendar, RFC 5545) at the owner's calendar link, fetched by the host, since the feed's server lets no page read it. The host refuses a feed longer than this.",
+          "type": "string",
+          "maxLength": 4194304
+        }
+      }
+    },
 
     "CapabilityHello": {
       "title": "CapabilityHello",
@@ -118,7 +149,9 @@
         { "$ref": "#/$defs/StorageSetRequest" },
         { "$ref": "#/$defs/StorageRemoveRequest" },
         { "$ref": "#/$defs/SpeakerGetVolumeRequest" },
-        { "$ref": "#/$defs/SpeakerSetVolumeRequest" }
+        { "$ref": "#/$defs/SpeakerSetVolumeRequest" },
+        { "$ref": "#/$defs/SettingsGetRequest" },
+        { "$ref": "#/$defs/CalendarFeedRequest" }
       ]
     },
     "CameraStatusRequest": {
@@ -287,6 +320,38 @@
         "args": { "$ref": "#/$defs/Volume" }
       }
     },
+    "SettingsGetRequest": {
+      "title": "SettingsGetRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op", "args"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "settings" },
+        "op": { "const": "get" },
+        "args": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key"],
+          "properties": { "key": { "$ref": "#/$defs/SettingKey" } }
+        }
+      }
+    },
+    "CalendarFeedRequest": {
+      "title": "CalendarFeedRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "calendar" },
+        "op": { "const": "feed" }
+      }
+    },
     "CapabilityResponse": {
       "title": "CapabilityResponse",
       "oneOf": [{ "$ref": "#/$defs/CapabilitySuccess" }, { "$ref": "#/$defs/CapabilityFailure" }]
@@ -305,7 +370,9 @@
         { "$ref": "#/$defs/StorageSetResponse" },
         { "$ref": "#/$defs/StorageRemoveResponse" },
         { "$ref": "#/$defs/SpeakerGetVolumeResponse" },
-        { "$ref": "#/$defs/SpeakerSetVolumeResponse" }
+        { "$ref": "#/$defs/SpeakerSetVolumeResponse" },
+        { "$ref": "#/$defs/SettingsGetResponse" },
+        { "$ref": "#/$defs/CalendarFeedResponse" }
       ]
     },
     "CameraStatusResponse": {
@@ -462,6 +529,34 @@
         "result": { "$ref": "#/$defs/Volume" }
       }
     },
+    "SettingsGetResponse": {
+      "title": "SettingsGetResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "settings" },
+        "op": { "const": "get" },
+        "result": { "$ref": "#/$defs/Setting" }
+      }
+    },
+    "CalendarFeedResponse": {
+      "title": "CalendarFeedResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "calendar" },
+        "op": { "const": "feed" },
+        "result": { "$ref": "#/$defs/CalendarFeed" }
+      }
+    },
     "CapabilityFailure": {
       "title": "CapabilityFailure",
       "type": "object",
@@ -493,7 +588,8 @@
         { "$ref": "#/$defs/CameraEvent" },
         { "$ref": "#/$defs/MicEvent" },
         { "$ref": "#/$defs/DisplayEvent" },
-        { "$ref": "#/$defs/SpeakerEvent" }
+        { "$ref": "#/$defs/SpeakerEvent" },
+        { "$ref": "#/$defs/SettingsEvent" }
       ]
     },
     "ControlEvent": {
@@ -550,6 +646,18 @@
         "kind": { "const": "event" },
         "topic": { "const": "speaker" },
         "data": { "$ref": "#/$defs/Volume" }
+      }
+    },
+    "SettingsEvent": {
+      "title": "SettingsEvent",
+      "description": "A setting the phone remote has just written.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "topic", "data"],
+      "properties": {
+        "kind": { "const": "event" },
+        "topic": { "const": "settings" },
+        "data": { "$ref": "#/$defs/Setting" }
       }
     },
     "CapabilityMessage": {
@@ -625,6 +733,18 @@
       "required": ["kind", "input"],
       "properties": { "kind": { "const": "input" }, "input": { "$ref": "#/$defs/Input" } }
     },
+    "ControlSetting": {
+      "title": "ControlSetting",
+      "description": "Remote to host, once paired: writes one of the host's settings, or clears it with null. The host keeps it on the device and tells the UIs whose manifest lists settings (SettingsEvent). A calendarLink is an http, https or webcal address in printable ASCII, as Google's and iCloud's are (calendarFeedUrl in packages/bridge and glass-host); the host reads webcal as https and ignores anything else.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "key", "value"],
+      "properties": {
+        "kind": { "const": "setting" },
+        "key": { "$ref": "#/$defs/SettingKey" },
+        "value": { "type": ["string", "null"], "minLength": 1, "maxLength": 300 }
+      }
+    },
     "ControlDenied": {
       "title": "ControlDenied",
       "description": "The host's refusal. To a first hello, after which the host closes the socket: version, the hello is for this protocol but names another version number; bad-token, the hello's only fault is its pairing token, which is missing, malformed or wrong; invalid, any other hello that does not match ControlHello, for example another protocol, no version, or a token with another fault beside it. To input: not-paired, the socket has had no welcome. After welcome the host sends the remote nothing: a second hello closes the socket.",
@@ -643,7 +763,8 @@
         { "$ref": "#/$defs/ControlHello" },
         { "$ref": "#/$defs/ControlInputMessage" },
         { "$ref": "#/$defs/Welcome" },
-        { "$ref": "#/$defs/ControlDenied" }
+        { "$ref": "#/$defs/ControlDenied" },
+        { "$ref": "#/$defs/ControlSetting" }
       ]
     }
   }

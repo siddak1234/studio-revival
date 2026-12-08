@@ -23,9 +23,12 @@ class RawSocket private constructor(private val side: Side, private val socket: 
     private val output = socket.getOutputStream()
 
     /** Sends [text] in one text frame. */
-    fun send(text: String) {
+    fun send(text: String) = write(textFrame(text))
+
+    /** [text] as one text frame, for [write]: checked first, as [send] checks it. */
+    fun textFrame(text: String): ByteArray {
         checkAgreement(text)
-        frame(TEXT, text.toByteArray(Charsets.UTF_8))
+        return encode(TEXT, text.toByteArray(Charsets.UTF_8))
     }
 
     /** Checks glass-host accepts [text] exactly when the schema does; for a message sent in pieces. */
@@ -33,11 +36,26 @@ class RawSocket private constructor(private val side: Side, private val socket: 
         assertEquals(side.errors(text).isEmpty(), side.accepts(text), "glass-host and the schema disagree on $text")
     }
 
+    /** Writes one masked frame (see [encode]). */
+    fun frame(opcode: Int, payload: ByteArray, fin: Boolean = true, announced: Long = payload.size.toLong()) =
+        write(encode(opcode, payload, fin, announced))
+
     /**
-     * Writes one masked frame carrying [payload]. [announced] is the payload length its header
-     * announces; a larger one announces bytes that never follow.
+     * Writes [frames] in one write, so that they reach glass-host together, before it can answer the
+     * first. A test of what glass-host does with the frames behind one that closes the socket then
+     * does not hang on how fast it closes, as with the JDK's client, whose output shuts once the
+     * close arrives (TestSocket.onClose).
      */
-    fun frame(opcode: Int, payload: ByteArray, fin: Boolean = true, announced: Long = payload.size.toLong()) {
+    fun write(vararg frames: ByteArray) {
+        output.write(frames.fold(ByteArray(0), ByteArray::plus))
+        output.flush()
+    }
+
+    /**
+     * One masked frame carrying [payload]. [announced] is the payload length its header announces;
+     * a larger one announces bytes that never follow.
+     */
+    fun encode(opcode: Int, payload: ByteArray, fin: Boolean = true, announced: Long = payload.size.toLong()): ByteArray {
         val frame = ByteArrayOutputStream()
         frame.write((if (fin) 0x80 else 0) or opcode)
         when {
@@ -54,8 +72,7 @@ class RawSocket private constructor(private val side: Side, private val socket: 
         }
         frame.write(MASK)
         for ((i, byte) in payload.withIndex()) frame.write(byte.toInt() xor MASK[i % MASK.size].toInt())
-        output.write(frame.toByteArray())
-        output.flush()
+        return frame.toByteArray()
     }
 
     /** The next message glass-host sends. */

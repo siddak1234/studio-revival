@@ -10,7 +10,9 @@ import type {
   ControlDeniedReason,
   ControlMessage,
   PermissionStatus,
+  SettingKey,
 } from '@studio/bridge'
+import { CALENDAR_FEED_LIMIT, calendarFeedUrl } from '@studio/bridge'
 import type { AppManifest } from '@studio/config/app-manifest'
 import Ajv2020 from 'ajv/dist/2020.js'
 
@@ -65,7 +67,49 @@ export interface MockHostOptions {
   /** The current app manifests; read at each hello, so manifest edits apply without a restart. */
   manifests: () => readonly AppManifest[]
   pairingToken: string
+  /**
+   * Fetches a calendar feed's text for calendar.feed, refusing one past `limit` characters, as
+   * glass-host's FeedPort does: fetchFeed below, unless a test gives its own.
+   */
+  fetchFeed?: (url: string, limit: number) => Promise<string>
 }
+
+/**
+ * Fetches the calendar feed at `url`, as glass-host does on the device: from the host, since the
+ * feed's server lets no page read it. Reads it as UTF-8 as it arrives, keeping a byte order mark as
+ * Java's decoder does, stops once it passes `limit` characters, and gives up `timeoutMs` after it
+ * starts, however slowly the server sends, as glass-host's dev feed does (HttpFeed).
+ */
+export async function fetchFeed(url: string, limit: number, timeoutMs = 20_000): Promise<string> {
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { accept: 'text/calendar, */*' },
+    })
+    if (!response.ok) throw new Error(`the calendar's server answered HTTP ${response.status}`)
+    const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
+    let text = ''
+    // Leaving the loop by throwing cancels the body, so a feed past the limit is not read on.
+    for await (const chunk of response.body ?? []) {
+      text += decoder.decode(chunk, { stream: true })
+      if (text.length > limit) throw new Error(TOO_LONG)
+    }
+    text += decoder.decode()
+    if (text.length > limit) throw new Error(TOO_LONG)
+    return text
+  } catch (error) {
+    // The timeout's own error, from the fetch or from reading its body.
+    if (error instanceof DOMException && error.name === 'TimeoutError') throw new Error(TOO_SLOW)
+    throw error
+  }
+}
+
+const TOO_LONG = 'the calendar is longer than the host takes'
+const TOO_SLOW = "the calendar's server took too long"
+
+/** What a failure says, from whatever was thrown. */
+export const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)
 
 type Failure = Extract<CapabilityResponse, { ok: false }>['error']['code']
 type CapabilityName = CapabilityRequest['capability']
@@ -121,6 +165,9 @@ export function createMockHost(options: MockHostOptions) {
     mic: 'prompt',
   }
   const storage = new Map<string, Map<string, string>>()
+  /** The settings the phone remote wrote (ControlSetting). */
+  const settings = new Map<SettingKey, string>()
+  const feed = options.fetchFeed ?? fetchFeed
   let volume = 0.5
   let keepAwake = false
 
@@ -172,6 +219,14 @@ export function createMockHost(options: MockHostOptions) {
           broadcast({ kind: 'event', topic: 'speaker', data: { level: volume } })
         }
         return answer(request, { level: volume })
+      case 'settings':
+        return answer(request, {
+          key: request.args.key,
+          value: settings.get(request.args.key) ?? null,
+        })
+      case 'calendar':
+        // Answered when the fetch settles, apart (see connectUi).
+        throw new Error('calendar.feed is answered apart')
     }
   }
 
@@ -237,9 +292,37 @@ export function createMockHost(options: MockHostOptions) {
               `${app}'s manifest does not list ${message.capability}`,
             )
           }
+          if (message.capability === 'calendar') {
+            const link = settings.get('calendarLink')
+            if (link === undefined) {
+              return fail(
+                message.id,
+                'unavailable',
+                'no calendar link is set: add it on the phone remote',
+              )
+            }
+            const request = message
+            // Answered when the fetch settles; a socket that has ended by then hears nothing.
+            void feed(link, CALENDAR_FEED_LIMIT).then(
+              (text) => {
+                if (!ended) connection.send(answer(request, { text }))
+              },
+              (error: unknown) => {
+                if (!ended) {
+                  fail(
+                    request.id,
+                    'unavailable',
+                    `the calendar could not be fetched: ${messageOf(error)}`,
+                  )
+                }
+              },
+            )
+            return
+          }
           connection.send(handle(message))
         },
         close() {
+          ended = true
           uis.delete(connection)
         },
       }
@@ -274,9 +357,17 @@ export function createMockHost(options: MockHostOptions) {
             connection.send({ kind: 'welcome', version: 1 })
             return
           }
-          if (message.kind !== 'input') return
+          if (message.kind !== 'input' && message.kind !== 'setting') return
           if (!paired) return connection.send({ kind: 'denied', reason: 'not-paired' })
-          broadcast({ kind: 'event', topic: 'control', data: message.input })
+          if (message.kind === 'input') {
+            return broadcast({ kind: 'event', topic: 'control', data: message.input })
+          }
+          // A link the host would not fetch is ignored; null clears the setting.
+          const value = message.value === null ? null : calendarFeedUrl(message.value)
+          if (message.value !== null && value === null) return
+          if (value === null) settings.delete(message.key)
+          else settings.set(message.key, value)
+          broadcast({ kind: 'event', topic: 'settings', data: { key: message.key, value } })
         },
         close() {},
       }

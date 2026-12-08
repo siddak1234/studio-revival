@@ -1,0 +1,33 @@
+{
+  "description": "Calendar links as the phone remote may send them, and the address a host fetches for each, or null for one it ignores (calendarFeedUrl, in packages/bridge and in glass-host). Both hosts' tests read this table.",
+  "links": [
+    [
+      "https://calendar.google.com/calendar/ical/someone%40gmail.com/private-0123456789abcdef/basic.ics",
+      "https://calendar.google.com/calendar/ical/someone%40gmail.com/private-0123456789abcdef/basic.ics"
+    ],
+    [
+      "webcal://p01-caldav.icloud.com/published/2/MTIzNDU2Nzg5MDEy",
+      "https://p01-caldav.icloud.com/published/2/MTIzNDU2Nzg5MDEy"
+    ],
+    ["WebCal://p01-caldav.icloud.com/a", "https://p01-caldav.icloud.com/a"],
+    ["http://example.com/a.ics", "http://example.com/a.ics"],
+    ["HTTPS://Example.com/a.ics", "HTTPS://Example.com/a.ics"],
+    ["https://example.com", "https://example.com"],
+    ["https://example.com?a=1", "https://example.com?a=1"],
+    ["https://example.com:8443/a.ics#b", "https://example.com:8443/a.ics#b"],
+    ["", null],
+    [" https://example.com/a.ics", null],
+    ["https://example.com/a.ics\n", null],
+    ["https://example.com/a b.ics", null],
+    ["https://exämple.com/a.ics", null],
+    ["https:///a.ics", null],
+    ["https://", null],
+    ["https:/example.com/a.ics", null],
+    ["webcal:/example.com/a.ics", null],
+    ["example.com/a.ics", null],
+    ["ftp://example.com/a.ics", null],
+    ["file:///etc/hosts", null],
+    ["javascript:alert(1)", null],
+    ["data:text/calendar,BEGIN:VCALENDAR", null]
+  ]
+}

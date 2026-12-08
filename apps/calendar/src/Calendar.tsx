@@ -1,5 +1,6 @@
+import type { CalendarMonth, DayEvent } from '@studio/data'
 import { AppWindow, color, Icon, Ornament, Pill, pt, type } from '@studio/ui'
-import type { CalendarSample, Tint } from './sample.ts'
+import { columns, hoursShown, SHORTEST, type Timed } from './day.ts'
 
 export const calendarTabs = ['Month', 'Day'] as const
 export type CalendarTab = (typeof calendarTabs)[number]
@@ -12,32 +13,82 @@ const tabs = [
 const padding = pt(20)
 
 /**
- * An event's colours: in full for the text, and over dark grey for the fill, which is opaque so
- * that the day view's hour lines do not show through an event.
+ * Every event's colours: a feed is one calendar, and Apple's Calendar colours an event by its
+ * calendar. The text in full, and the fill over dark grey, opaque so that the day view's hour
+ * lines do not show through an event.
  */
-const tinted = (tint: Tint) => ({
-  text: color[tint],
-  fill: `color-mix(in srgb, ${color[tint]} 28%, #1c1c1e)`,
-})
+const tint = {
+  text: color.blue,
+  fill: `color-mix(in srgb, ${color.blue} 28%, #1c1c1e)`,
+}
 
-/** The Calendar app's window: the iPhone app's month or day, in dark mode. */
-export function Calendar({ tab, sample }: { tab: CalendarTab; sample: CalendarSample }) {
+/** The weeks' height together, as the board's five weeks of December 2026 take it. */
+const WEEKS_HEIGHT = pt(89) * 5
+
+/** The hour lines' span in the day view, as the board's twelve hours take it. */
+const HOURS_HEIGHT = pt(44) * 12
+
+/**
+ * The height the status takes, room for two lines and the space under them, and the all-day row's:
+ * each taken from the weeks or the hours, so that the window holds them.
+ */
+const STATUS_HEIGHT = pt(44)
+const ALL_DAY_HEIGHT = pt(38)
+
+/** How many of a day's all-day events its row shows; a "+" says how many more there are. */
+const ALL_DAY_SHOWN = 3
+
+/**
+ * The Calendar app's window: the iPhone app's month or day, in dark mode. `status` says why no
+ * events show: no calendar link yet, or a calendar that could not be loaded.
+ */
+export function Calendar({
+  tab,
+  month,
+  status = null,
+}: {
+  tab: CalendarTab
+  month: CalendarMonth
+  status?: string | null
+}) {
   return (
     <AppWindow label="Calendar" ornament={<Ornament items={tabs} active={tab} />}>
       <div style={{ padding: `${pt(16)}px ${padding}px`, height: '100%', boxSizing: 'border-box' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <Pill label={`Back to ${sample.year}`}>
+          <Pill label={`Back to ${month.year}`}>
             <Icon name="chevronLeft" size={pt(20)} />
-            {sample.year}
+            {month.year}
           </Pill>
           <Pill>
             <Icon name="search" size={pt(22)} />
             <Icon name="plus" size={pt(22)} />
           </Pill>
         </div>
-        {tab === 'Month' ? <Month sample={sample} /> : <Day sample={sample} />}
+        {tab === 'Month' ? (
+          <Month month={month} status={status} />
+        ) : (
+          <Day month={month} status={status} />
+        )}
       </div>
     </AppWindow>
+  )
+}
+
+/** Why no events show, in up to two lines. */
+function Status({ text }: { text: string | null }) {
+  if (text === null) return null
+  return (
+    <p
+      style={{
+        ...type.footnote,
+        color: color.secondaryLabel,
+        margin: 0,
+        height: STATUS_HEIGHT,
+        overflow: 'hidden',
+      }}
+    >
+      {text}
+    </p>
   )
 }
 
@@ -56,17 +107,22 @@ export function monthCells(firstWeekday: number, days: number) {
 /** The week's days, Sunday first; the header shows each one's first letter. */
 const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
 
-function Month({ sample }: { sample: CalendarSample }) {
+function Month({ month, status }: { month: CalendarMonth; status: string | null }) {
   // Each cell is a day of the month, or an empty cell before the 1st or after the last day,
   // keyed by its place in the month so that it keeps its identity.
-  const cells = monthCells(sample.firstWeekday, sample.days)
+  const cells = monthCells(month.firstWeekday, month.days)
   const weeks = Array.from({ length: cells.length / 7 }, (_, week) =>
     cells.slice(week * 7, week * 7 + 7),
   )
-  const todayColumn = (sample.firstWeekday + sample.today - 1) % 7
+  // A month that reaches into a sixth week shares the five weeks' height, with room for one
+  // event a day; a status takes its height from the weeks.
+  const weekHeight = (WEEKS_HEIGHT - (status === null ? 0 : STATUS_HEIGHT)) / weeks.length
+  const shown = weeks.length > 5 ? 1 : 2
+  const todayColumn = (month.firstWeekday + month.today - 1) % 7
   return (
     <>
-      <h1 style={{ ...type.largeTitle, margin: `${pt(12)}px 0 ${pt(8)}px` }}>{sample.month}</h1>
+      <h1 style={{ ...type.largeTitle, margin: `${pt(12)}px 0 ${pt(8)}px` }}>{month.month}</h1>
+      <Status text={status} />
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', textAlign: 'center' }}>
         {weekdays.map((name, column) => (
           <span
@@ -92,7 +148,7 @@ function Month({ sample }: { sample: CalendarSample }) {
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(7, 1fr)',
-            height: pt(89),
+            height: weekHeight,
             borderTop: `1.5px solid ${color.separator}`,
           }}
         >
@@ -101,7 +157,9 @@ function Month({ sample }: { sample: CalendarSample }) {
               key={cell.place}
               day={cell.day}
               weekend={cell.place % 7 === 0 || cell.place % 7 === 6}
-              sample={sample}
+              today={cell.day === month.today}
+              events={cell.day === null ? [] : (month.events[cell.day] ?? [])}
+              shown={shown}
             />
           ))}
         </div>
@@ -120,15 +178,18 @@ function Month({ sample }: { sample: CalendarSample }) {
 function DayCell({
   day,
   weekend,
-  sample,
+  today,
+  events,
+  shown,
 }: {
   day: number | null
   weekend: boolean
-  sample: CalendarSample
+  today: boolean
+  events: readonly DayEvent[]
+  /** How many events the cell has room for; a "+" says how many more there are. */
+  shown: number
 }) {
   if (day === null) return <div />
-  const events = sample.events[day] ?? []
-  const today = day === sample.today
   return (
     <div
       style={{
@@ -155,59 +216,71 @@ function DayCell({
       >
         {day}
       </span>
-      {events.slice(0, 2).map((event) => {
-        const { text, fill } = tinted(event.tint)
-        return (
-          <span
-            key={event.title}
-            style={{
-              ...type.caption2,
-              fontWeight: 600,
-              alignSelf: 'stretch',
-              margin: `0 ${pt(1.5)}px`,
-              padding: `${pt(1.5)}px ${pt(4)}px`,
-              borderRadius: pt(5),
-              background: fill,
-              color: text,
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'clip',
-            }}
-          >
-            {event.title}
-          </span>
-        )
-      })}
-      {events.length > 2 ? (
-        <span style={{ ...type.caption2, color: color.secondaryLabel }}>+{events.length - 2}</span>
+      {events.slice(0, shown).map((event, index) => (
+        <span
+          // A day's events keep their order, and two may share a title.
+          // biome-ignore lint/suspicious/noArrayIndexKey: the place in the day is the identity.
+          key={index}
+          style={{
+            ...type.caption2,
+            fontWeight: 600,
+            alignSelf: 'stretch',
+            margin: `0 ${pt(1.5)}px`,
+            padding: `${pt(1.5)}px ${pt(4)}px`,
+            borderRadius: pt(5),
+            background: tint.fill,
+            color: tint.text,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'clip',
+          }}
+        >
+          {event.title}
+        </span>
+      ))}
+      {events.length > shown ? (
+        <span style={{ ...type.caption2, color: color.secondaryLabel }}>
+          +{events.length - shown}
+        </span>
       ) : null}
     </div>
   )
 }
 
-/** The hours the day view shows, and each hour's height. */
-const FIRST_HOUR = 8
-const LAST_HOUR = 20
-const hourHeight = pt(44)
-
 const clock = (minutes: number) => {
-  const hour = Math.floor(minutes / 60)
+  const hour = Math.floor(minutes / 60) % 24
   const shown = hour % 12 === 0 ? 12 : hour % 12
   const rest = minutes % 60
   return `${shown}${rest ? `:${String(rest).padStart(2, '0')}` : ''} ${hour < 12 ? 'AM' : 'PM'}`
 }
 
-function Day({ sample }: { sample: CalendarSample }) {
-  const top = (minutes: number) => ((minutes - FIRST_HOUR * 60) / 60) * hourHeight
+const timed = (event: DayEvent): event is DayEvent & Timed =>
+  event.start !== null && event.end !== null
+
+/** The width the hour labels take, left of the events. */
+const LABELS = pt(54)
+
+function Day({ month, status }: { month: CalendarMonth; status: string | null }) {
+  const events = month.events[month.today] ?? []
+  const allDay = events.filter((event) => !timed(event))
+  const inHours = events.filter(timed)
+  const { first, last } = hoursShown(inHours)
+  const span =
+    HOURS_HEIGHT - (status === null ? 0 : STATUS_HEIGHT) - (allDay.length ? ALL_DAY_HEIGHT : 0)
+  const hourHeight = span / (last - first)
+  const top = (minutes: number) => ((minutes - first * 60) / 60) * hourHeight
+  const placed = columns(inHours)
   return (
     <>
-      <h1 style={{ ...type.largeTitle, margin: `${pt(12)}px 0 0` }}>{sample.weekday}</h1>
+      <h1 style={{ ...type.largeTitle, margin: `${pt(12)}px 0 0` }}>{month.weekday}</h1>
       <div style={{ ...type.title3, color: color.secondaryLabel, marginBottom: pt(14) }}>
-        {sample.date}
+        {month.date}
       </div>
-      <div style={{ position: 'relative', height: (LAST_HOUR - FIRST_HOUR) * hourHeight + pt(10) }}>
-        {Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, index) => {
-          const hour = FIRST_HOUR + index
+      <Status text={status} />
+      {allDay.length ? <AllDay events={allDay} /> : null}
+      <div style={{ position: 'relative', height: span + pt(10) }}>
+        {Array.from({ length: last - first + 1 }, (_, index) => {
+          const hour = first + index
           return (
             <div
               key={hour}
@@ -235,20 +308,27 @@ function Day({ sample }: { sample: CalendarSample }) {
             </div>
           )
         })}
-        {sample.agenda.map((event) => {
-          const { text, fill } = tinted(event.tint)
+        {inHours.map((event, index) => {
+          const { column, of } = placed[index] ?? { column: 0, of: 1 }
+          const end = Math.max(event.end, event.start + SHORTEST)
           return (
             <div
-              key={event.title}
+              // biome-ignore lint/suspicious/noArrayIndexKey: the place in the day is the identity.
+              key={index}
               style={{
                 position: 'absolute',
-                left: pt(54),
-                right: 0,
+                // One event alone spans the hours; events that overlap share their width.
+                ...(of === 1
+                  ? { left: LABELS, right: 0 }
+                  : {
+                      left: `calc(${LABELS}px + (100% - ${LABELS}px) * ${column} / ${of})`,
+                      width: `calc((100% - ${LABELS}px) / ${of} - ${pt(2)}px)`,
+                    }),
                 top: top(event.start) + 1,
-                height: top(event.end) - top(event.start) - 2,
+                height: top(end) - top(event.start) - 2,
                 borderRadius: pt(6),
-                background: fill,
-                borderLeft: `${pt(4)}px solid ${text}`,
+                background: tint.fill,
+                borderLeft: `${pt(4)}px solid ${tint.text}`,
                 padding: `${pt(3)}px ${pt(8)}px`,
                 boxSizing: 'border-box',
                 overflow: 'hidden',
@@ -256,13 +336,15 @@ function Day({ sample }: { sample: CalendarSample }) {
             >
               {/* An event under an hour has room for one line, as iOS sets it. */}
               {event.end - event.start < 60 ? (
-                <div style={{ ...type.footnote, fontWeight: 600, color: text }}>
+                <div style={{ ...type.footnote, fontWeight: 600, color: tint.text }}>
                   {event.title} · {clock(event.start)}
                 </div>
               ) : (
                 <>
-                  <div style={{ ...type.subhead, fontWeight: 600, color: text }}>{event.title}</div>
-                  <div style={{ ...type.footnote, color: text }}>
+                  <div style={{ ...type.subhead, fontWeight: 600, color: tint.text }}>
+                    {event.title}
+                  </div>
+                  <div style={{ ...type.footnote, color: tint.text }}>
                     {clock(event.start)} – {clock(event.end)}
                   </div>
                 </>
@@ -272,5 +354,50 @@ function Day({ sample }: { sample: CalendarSample }) {
         })}
       </div>
     </>
+  )
+}
+
+/** The day's all-day events, in a row above its hours, as iOS sets them. */
+function AllDay({ events }: { events: readonly DayEvent[] }) {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: pt(6),
+        height: ALL_DAY_HEIGHT - pt(8),
+        marginBottom: pt(8),
+        overflow: 'hidden',
+      }}
+    >
+      <span style={{ ...type.caption1, width: LABELS - pt(6), color: color.secondaryLabel }}>
+        all-day
+      </span>
+      {events.slice(0, ALL_DAY_SHOWN).map((event, index) => (
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: the place in the day is the identity.
+          key={index}
+          style={{
+            ...type.footnote,
+            fontWeight: 600,
+            padding: `${pt(3)}px ${pt(8)}px`,
+            borderRadius: pt(6),
+            background: tint.fill,
+            color: tint.text,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'clip',
+            minWidth: 0,
+          }}
+        >
+          {event.title}
+        </span>
+      ))}
+      {events.length > ALL_DAY_SHOWN ? (
+        <span style={{ ...type.caption1, color: color.secondaryLabel, whiteSpace: 'nowrap' }}>
+          +{events.length - ALL_DAY_SHOWN}
+        </span>
+      ) : null}
+    </div>
   )
 }

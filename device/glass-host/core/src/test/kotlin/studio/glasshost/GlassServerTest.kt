@@ -254,6 +254,7 @@ class GlassServerTest {
 
                 override fun setVolume(args: Volume) = Volume(args.level * 2)
             },
+            ports.feed,
         )
         val h = start(ports = failing)
         val clock = h.ui("clock")
@@ -326,13 +327,17 @@ class GlassServerTest {
             val paired = TestSocket.connect(Side.REMOTE, server.remotePort)
             paired.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
             assertEquals(WELCOME, paired.next())
-            val failed = TestSocket.connect(Side.REMOTE, server.remotePort)
-            failed.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"boom"}""")
-            // Frames behind the failure reach nothing, though the library still delivers them.
-            failed.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
-            failed.send("""{"kind":"input","input":{"action":"up"}}""")
-            assertEquals(1011, failed.awaitClose())
-            failed.checkContract()
+            // Frames behind the failure reach nothing, though the library still delivers them: sent
+            // with it in one write, so they reach glass-host whatever it does with the failure.
+            RawSocket.open(Side.REMOTE, server.remotePort).use { failed ->
+                failed.write(
+                    failed.textFrame("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"boom"}"""),
+                    failed.textFrame("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}"""),
+                    failed.textFrame("""{"kind":"input","input":{"action":"up"}}"""),
+                )
+                // Nothing before the close: RawSocket reads the next frame, and it must be the close.
+                assertEquals(1011, failed.closeCode())
+            }
             // The other socket, and the server, keep serving.
             paired.send("""{"kind":"input","input":{"action":"select"}}""")
             assertEquals(event("control", """{"action":"select"}"""), ui.next())
@@ -428,6 +433,10 @@ class GlassServerTest {
             emptyList<String>(),
             Side.REMOTE.errors("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"${emoji.repeat(257)}"}"""),
         )
+        assertNotEquals(
+            emptyList<String>(),
+            Side.REMOTE.errors("""{"kind":"setting","key":"calendarLink","value":"${emoji.repeat(301)}"}"""),
+        )
         val id = emoji.repeat(64)
         val set = escapedJson(
             mapOf(
@@ -445,7 +454,10 @@ class GlassServerTest {
             mapOf("kind" to "hello", "protocol" to "control", "version" to 1, "pairingToken" to emoji.repeat(256)),
         )
         assertEquals(3_354, hello.toByteArray(Charsets.UTF_8).size)
-        assertTrue(788_700 <= GlassServer.UI_MESSAGE_LIMIT && 3_354 <= GlassServer.REMOTE_MESSAGE_LIMIT)
+        // The largest on /remote: a setting with a 300-character calendar link.
+        val setting = escapedJson(mapOf("kind" to "setting", "key" to "calendarLink", "value" to emoji.repeat(300)))
+        assertEquals(3_805, setting.toByteArray(Charsets.UTF_8).size)
+        assertTrue(788_700 <= GlassServer.UI_MESSAGE_LIMIT && 3_805 <= GlassServer.REMOTE_MESSAGE_LIMIT)
         val h = start(AppManifests { TEST_MANIFESTS + AppManifest(app, setOf("storage")) })
         RawSocket.open(Side.UI, h.server.uiPort).use { socket ->
             socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "capability", "version" to 1, "app" to app)))
@@ -456,6 +468,15 @@ class GlassServerTest {
         RawSocket.open(Side.REMOTE, h.server.remotePort).use { socket ->
             socket.send(hello)
             assertEquals(json("""{"kind":"denied","reason":"bad-token"}"""), socket.next())
+        }
+        RawSocket.open(Side.REMOTE, h.server.remotePort).use { socket ->
+            socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "control", "version" to 1, "pairingToken" to DEV_PAIRING_TOKEN)))
+            assertEquals(WELCOME, socket.next())
+            // Read whole (no 1009), and ignored, as no host fetches a link of emoji: the next hello,
+            // a second one, then closes the socket normally.
+            socket.send(setting)
+            socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "control", "version" to 1, "pairingToken" to DEV_PAIRING_TOKEN)))
+            assertEquals(1000, socket.closeCode())
         }
     }
 
@@ -523,26 +544,29 @@ class GlassServerTest {
         val ui = h.ui("calendar")
         val hello = """{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}"""
         val input = """{"kind":"input","input":{"action":"select"}}"""
+        // Each socket sends what closes it and the frames behind it in one write, so all of them
+        // reach glass-host, whatever it does with the first (RawSocket.write).
         // A second hello: the session closes the socket.
-        val second = h.remote()
-        second.send(hello)
-        second.send(input)
-        assertEquals(1000, second.awaitClose())
+        RawSocket.open(Side.REMOTE, h.server.remotePort).use { second ->
+            second.send(hello)
+            assertEquals(WELCOME, second.next())
+            second.write(second.textFrame(hello), second.textFrame(input))
+            assertEquals(1000, second.closeCode())
+        }
         // A refused hello: the session refuses and closes.
-        val refused = h.connect(Side.REMOTE)
-        refused.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"wrong"}""")
-        refused.send(hello)
-        refused.send(input)
-        assertEquals(json("""{"kind":"denied","reason":"bad-token"}"""), refused.next())
-        assertEquals(1000, refused.awaitClose())
+        RawSocket.open(Side.REMOTE, h.server.remotePort).use { refused ->
+            val wrong = """{"kind":"hello","protocol":"control","version":1,"pairingToken":"wrong"}"""
+            refused.write(refused.textFrame(wrong), refused.textFrame(hello), refused.textFrame(input))
+            assertEquals(json("""{"kind":"denied","reason":"bad-token"}"""), refused.next())
+            assertEquals(1000, refused.closeCode())
+        }
         // A binary frame: the listener closes the socket with 1003.
-        val binary = RawSocket.open(Side.REMOTE, h.server.remotePort)
-        binary.send(hello)
-        assertEquals(WELCOME, binary.next())
-        binary.frame(0x2, byteArrayOf(1, 2, 3))
-        binary.send(input)
-        assertEquals(1003, binary.closeCode())
-        binary.close()
+        RawSocket.open(Side.REMOTE, h.server.remotePort).use { binary ->
+            binary.send(hello)
+            assertEquals(WELCOME, binary.next())
+            binary.write(binary.encode(0x2, byteArrayOf(1, 2, 3)), binary.textFrame(input))
+            assertEquals(1003, binary.closeCode())
+        }
         assertEquals(emptyList<Any>(), ui.drain())
     }
 

@@ -8,12 +8,15 @@ interface Emitted {
 }
 
 describe("the home view's build", () => {
-  it("ships the bundled fonts' licence (studio-font-licenses)", () => {
+  it.each([
+    ['studio-font-licenses', 'licenses/Inter-OFL.txt', 'SIL Open Font License'],
+    ['studio-data-licenses', 'licenses/ical.js-MPL-2.0.txt', 'Mozilla Public License'],
+  ])('ships the licences %s writes', (name, fileName, licence) => {
     const plugin = (config.plugins ?? [])
       .flat()
-      .find(
-        (p) => p && typeof p === 'object' && 'name' in p && p.name === 'studio-font-licenses',
-      ) as { apply?: unknown; generateBundle?: unknown } | undefined
+      .find((p) => p && typeof p === 'object' && 'name' in p && p.name === name) as
+      | { apply?: unknown; generateBundle?: unknown }
+      | undefined
     // Listed, and not limited to the dev server, so it runs in every build.
     expect(plugin).toBeDefined()
     expect(plugin?.apply).toBeUndefined()
@@ -27,7 +30,7 @@ describe("the home view's build", () => {
         return ''
       },
     })
-    expect(emitted.map((file) => file.fileName)).toEqual(['licenses/Inter-OFL.txt'])
-    expect(emitted[0]?.source).toContain('SIL Open Font License')
+    expect(emitted.map((file) => file.fileName)).toEqual([fileName])
+    expect(emitted[0]?.source).toContain(licence)
   })
 })

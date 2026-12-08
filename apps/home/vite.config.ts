@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { appRegistry } from '@studio/config/app-registry'
 import { devPorts } from '@studio/config/dev-ports'
+import { dataLicensePlugin } from '@studio/data/licenses'
 import { fontLicensePlugin } from '@studio/ui/font-licenses'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
@@ -12,6 +13,7 @@ export default defineConfig({
     react(),
     appRegistry({ appsDir: fileURLToPath(new URL('..', import.meta.url)) }),
     fontLicensePlugin(),
+    dataLicensePlugin(),
   ],
   resolve: { dedupe: ['react', 'react-dom'] },
   server: { port: devPorts.home, strictPort: true },

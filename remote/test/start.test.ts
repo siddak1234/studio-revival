@@ -1,17 +1,17 @@
 import { ControlDeniedError, type Input, memoryPair, type Transport } from '@studio/bridge'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
-import { type Render, start } from '../src/start.ts'
+import { type Render, type SetSetting, start } from '../src/start.ts'
 import { mirror, watched } from './mirror.ts'
 
 /** The remote's address carries the mirror's /remote URL and the pairing token (src/link.ts). */
 const search = '?mirror=ws%3A%2F%2Fmirror.test%2Fremote&token=abc'
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-/** Records what start draws: "Connected" or not, and where input goes. */
+/** Records what start draws: "Connected" or not, where input goes, and where settings go. */
 function screen() {
-  const draws: { connected: boolean; send: (input: Input) => void }[] = []
-  const render: Render = (connected, send) => {
-    draws.push({ connected, send })
+  const draws: { connected: boolean; send: (input: Input) => void; setSetting: SetSetting }[] = []
+  const render: Render = (connected, send, setSetting) => {
+    draws.push({ connected, send, setSetting })
   }
   return { draws, render, shown: () => draws.map((draw) => draw.connected) }
 }
@@ -54,6 +54,21 @@ describe('starting the remote', () => {
       { kind: 'input', input: { action: 'openApp', app: 'closet' } },
     ])
     expect(logged).not.toHaveBeenCalled()
+  })
+
+  it('sends each setting to the mirror once connected, and none from the "Not connected" draw', async () => {
+    const [remote, host] = memoryPair()
+    const received = mirror(host)
+    const { draws, render } = screen()
+    await start(search, render, opener(remote))
+    draws[0]?.setSetting('calendarLink', 'https://example.com/a.ics')
+    draws[1]?.setSetting('calendarLink', 'webcal://example.com/b')
+    draws[1]?.setSetting('calendarLink', null)
+    await tick()
+    expect(received.slice(1)).toEqual([
+      { kind: 'setting', key: 'calendarLink', value: 'webcal://example.com/b' },
+      { kind: 'setting', key: 'calendarLink', value: null },
+    ])
   })
 
   it('stays "Not connected" with no usable link, opens nothing and logs why', async () => {

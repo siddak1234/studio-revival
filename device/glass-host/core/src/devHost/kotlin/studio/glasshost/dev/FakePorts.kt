@@ -1,6 +1,7 @@
 package studio.glasshost.dev
 
 import studio.glasshost.DisplayPort
+import studio.glasshost.FeedPort
 import studio.glasshost.PermissionPort
 import studio.glasshost.Ports
 import studio.glasshost.SpeakerPort
@@ -11,6 +12,7 @@ import studio.glasshost.contract.KeepAwake
 import studio.glasshost.contract.PermissionStatus
 import studio.glasshost.contract.PermissionStatusPermission
 import studio.glasshost.contract.Volume
+import java.util.Collections
 
 // The device as tooling/preview/mock/host.ts keeps it, in memory: the ports the dev host serves on the
 // Mac, and the ones the conformance tests run the core against, so the tests that hold the core to
@@ -67,4 +69,26 @@ class FakeSpeaker : SpeakerPort {
     }
 }
 
-fun fakePorts() = Ports(FakePermission(), FakePermission(), FakeDisplay(), FakeStorage(), FakeSpeaker())
+/**
+ * A calendar feed in memory: answers each fetch at once, with [feeds]'s text for the address, or
+ * with a failure. Records each address it was asked for.
+ */
+class FakeFeed(private val feeds: Map<String, String> = emptyMap()) : FeedPort {
+    /** Read by a test's thread while the host's thread adds to it. */
+    val fetched: MutableList<String> = Collections.synchronizedList(ArrayList())
+
+    override fun fetch(url: String, limit: Int, done: (Result<String>) -> Unit) {
+        fetched.add(url)
+        val text = feeds[url]
+        done(
+            when {
+                text == null -> Result.failure(java.io.IOException("no feed at $url"))
+                text.length > limit -> Result.failure(java.io.IOException("the calendar is longer than the host takes"))
+                else -> Result.success(text)
+            },
+        )
+    }
+}
+
+fun fakePorts(feed: FeedPort = FakeFeed()) =
+    Ports(FakePermission(), FakePermission(), FakeDisplay(), FakeStorage(), FakeSpeaker(), feed)

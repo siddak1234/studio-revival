@@ -230,6 +230,10 @@ fun request(id: String, app: String, capability: String, op: String, args: Strin
 fun success(id: String, capability: String, op: String, result: String): JsonObject =
     json("""{"kind":"response","id":"$id","ok":true,"capability":"$capability","op":"$op","result":$result}""")
 
+/** A failure response with [id], code unavailable and [message]. */
+fun unavailable(id: String, message: String): JsonObject =
+    json("""{"kind":"response","id":"$id","ok":false,"error":{"code":"unavailable","message":"$message"}}""")
+
 fun event(topic: String, data: String): JsonObject = json("""{"kind":"event","topic":"$topic","data":$data}""")
 
 /** The code of a failure response with [id]; fails when [message] is anything else. */
@@ -240,9 +244,10 @@ fun failureCode(id: String, message: JsonObject): String {
 }
 
 /**
- * Sends the contract's 11 operations on [this] socket, which said hello as [app], an app whose
+ * Sends the contract's 13 operations on [this] socket, which said hello as [app], an app whose
  * manifest lists every capability, in the order of mock-host.test.ts's scenario, and checks each
- * answer, and the events among them, against what the mock host answers with its device as it starts.
+ * answer, and the events among them, against what the mock host answers with its device as it starts:
+ * with no calendar link set, so calendar.feed answers unavailable and nothing is fetched.
  */
 fun TestSocket.checkAllOperations(app: String) {
     val prompt = """{"available":true,"permission":"prompt"}"""
@@ -261,6 +266,7 @@ fun TestSocket.checkAllOperations(app: String) {
         Triple("storage.remove", """{"key":"k"}""", "{}"),
         Triple("speaker.getVolume", null, """{"level":0.5}"""),
         Triple("speaker.setVolume", """{"level":0.2}""", """{"level":0.2}"""),
+        Triple("settings.get", """{"key":"calendarLink"}""", """{"key":"calendarLink","value":null}"""),
     )
     val events = ArrayList<JsonObject>()
     for ((i, call) in calls.withIndex()) {
@@ -276,6 +282,9 @@ fun TestSocket.checkAllOperations(app: String) {
         }
         assertEquals(success(id, capability, op, result), answer, operation)
     }
+    val feed = "${calls.size + 1}"
+    send(request(feed, app, "calendar", "feed"))
+    assertEquals(unavailable(feed, "no calendar link is set: add it on the phone remote"), next(), "calendar.feed")
     assertEquals(
         listOf(event("camera", granted), event("mic", granted), event("speaker", """{"level":0.2}""")),
         events,

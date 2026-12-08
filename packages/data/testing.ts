@@ -7,6 +7,16 @@ import { readFileSync } from 'node:fs'
  */
 export const RECORDED_SERVICES = ['https://get.geojs.io/**', 'https://api.weather.gov/**'] as const
 
+/**
+ * A calendar feed in Google Calendar's shape, written by hand, not recorded: the Calendar board's
+ * December 2026, in Cupertino's time zone, with a weekly event that has extra dates (RDATE), one
+ * that ends after a count, and all-day events.
+ */
+export const SAMPLE_CALENDAR = readFileSync(
+  new URL('./test/fixtures/calendar.ics', import.meta.url),
+  'utf8',
+)
+
 /** The recorded answer for `url`, or null if none was recorded for it. */
 export function recordedAnswer(url: string): { contentType: string; body: string } | null {
   const { host, pathname } = new URL(url)

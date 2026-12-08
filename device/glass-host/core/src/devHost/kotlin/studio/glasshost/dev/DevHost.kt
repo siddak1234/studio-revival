@@ -55,7 +55,7 @@ fun startDevHost(options: DevHostOptions, log: (String) -> Unit, onFailure: (IOE
     val host = GlassHost(
         RepositoryManifests(options.apps, log),
         PairingCheck { it == DEV_PAIRING_TOKEN },
-        fakePorts(),
+        fakePorts(HttpFeed()),
     )
     return GlassServer(host, options.uiPort, LOOPBACK, options.remotePort, onFailure).also { it.start() }
 }

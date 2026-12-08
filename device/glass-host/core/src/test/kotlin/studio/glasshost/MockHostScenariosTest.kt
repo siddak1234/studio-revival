@@ -13,6 +13,7 @@ import org.junit.jupiter.params.provider.MethodSource
 import studio.glasshost.contract.CapabilityMessage
 import studio.glasshost.contract.ControlMessage
 import studio.glasshost.dev.DEV_PAIRING_TOKEN
+import studio.glasshost.dev.FakeFeed
 import studio.glasshost.dev.fakePorts
 import java.io.IOException
 import java.util.Collections
@@ -125,8 +126,8 @@ class MockHostScenariosTest {
         }
 
         @Test
-        fun `answers all 11 operations by the schema for an app that lists every capability`() {
-            val all = AppManifest("kitchen-sink", setOf("camera", "mic", "display", "storage", "speaker"))
+        fun `answers all 13 operations by the schema for an app that lists every capability`() {
+            val all = AppManifest("kitchen-sink", setOf("camera", "mic", "display", "storage", "speaker", "settings", "calendar"))
             start(AppManifests { listOf(all) }).ui("kitchen-sink").checkAllOperations("kitchen-sink")
         }
 
@@ -244,6 +245,71 @@ class MockHostScenariosTest {
                 socket.awaitClose()
                 assertEquals(emptyList<Any>(), socket.drain(quietMillis = 0), message)
             }
+        }
+    }
+
+    @Nested
+    inner class `mock settings and calendar feed` {
+        private fun setting(value: String?) =
+            """{"kind":"setting","key":"calendarLink","value":${if (value == null) "null" else "\"$value\""}}"""
+
+        private fun link(value: String?) =
+            """{"key":"calendarLink","value":${if (value == null) "null" else "\"$value\""}}"""
+
+        @Test
+        fun `keeps a paired remote's calendar link, webcal read as https, and tells the UIs that list settings`() {
+            val h = start()
+            val agenda = h.ui("agenda")
+            val clock = h.ui("clock")
+            h.remote().send(setting("webcal://p01-caldav.example.com/published/2/abc"))
+            val https = link("https://p01-caldav.example.com/published/2/abc")
+            assertEquals(event("settings", https), agenda.next())
+            assertEquals(emptyList<Any>(), clock.drain())
+            val reader = h.ui("agenda")
+            reader.send(request("1", "agenda", "settings", "get", """{"key":"calendarLink"}"""))
+            assertEquals(success("1", "settings", "get", https), reader.next())
+        }
+
+        @Test
+        fun `refuses a setting before pairing, ignores a link it would not fetch, and clears on null`() {
+            val h = start()
+            val agenda = h.ui("agenda")
+            val early = h.connect(Side.REMOTE)
+            early.send(setting("https://example.com/a.ics"))
+            assertEquals(json("""{"kind":"denied","reason":"not-paired"}"""), early.next())
+            val paired = h.remote()
+            paired.send(setting("ftp://example.com/a.ics"))
+            paired.send(setting("https://example.com/a.ics"))
+            paired.send(setting(null))
+            assertEquals(event("settings", link("https://example.com/a.ics")), agenda.next())
+            assertEquals(event("settings", link(null)), agenda.next())
+            assertEquals(emptyList<Any>(), agenda.drain())
+        }
+
+        @Test
+        fun `answers calendar feed with the feed at the link, and unavailable without one or when it fails`() {
+            val feed = FakeFeed(mapOf("https://example.com/a.ics" to "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"))
+            val h = Harness(ports = fakePorts(feed)).also { harness = it }
+            val agenda = h.ui("agenda")
+            agenda.send(request("1", "agenda", "calendar", "feed"))
+            assertEquals(unavailable("1", "no calendar link is set: add it on the phone remote"), agenda.next())
+            val remote = h.remote()
+            remote.send(setting("https://example.com/a.ics"))
+            // The event says the link is kept, so the next request reads it: the two sockets are not ordered.
+            assertEquals(event("settings", link("https://example.com/a.ics")), agenda.next())
+            agenda.send(request("2", "agenda", "calendar", "feed"))
+            assertEquals(
+                success("2", "calendar", "feed", """{"text":"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"}"""),
+                agenda.next(),
+            )
+            remote.send(setting("https://example.com/gone.ics"))
+            assertEquals(event("settings", link("https://example.com/gone.ics")), agenda.next())
+            agenda.send(request("3", "agenda", "calendar", "feed"))
+            assertEquals(
+                unavailable("3", "the calendar could not be fetched: no feed at https://example.com/gone.ics"),
+                agenda.next(),
+            )
+            assertEquals(listOf("https://example.com/a.ics", "https://example.com/gone.ics"), feed.fetched)
         }
     }
 

@@ -43,3 +43,38 @@ test('the remote with its "Studio Mirror" sheet open matches its baseline', asyn
   })
   await expect(page).toHaveScreenshot('remote-sheet.png')
 })
+
+test('the sheet sends the calendar link pasted into it, and its removal', async ({ page }) => {
+  const received: unknown[] = []
+  await page.routeWebSocket(link.mirror, (mirror) => {
+    mirror.onMessage((message) => {
+      const said = JSON.parse(String(message)) as { kind?: unknown }
+      if (said.kind === 'hello') mirror.send(JSON.stringify({ kind: 'welcome', version: 1 }))
+      else received.push(said)
+    })
+  })
+  await page.goto(`/?${new URLSearchParams(link)}`)
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Studio Mirror' }).click()
+  const field = page.getByRole('textbox', { name: 'Calendar link' })
+  const save = page.getByRole('button', { name: 'Save Link' })
+  await expect(save).toBeDisabled()
+  await field.fill('calendar.google.com/basic.ics')
+  await expect(page.getByText('That is not a calendar link')).toBeVisible()
+  await expect(save).toBeDisabled()
+  // Pasted with a space around it, as a copied link often is.
+  await field.fill(' webcal://p01-caldav.icloud.com/published/2/abc ')
+  await save.click()
+  await expect(page.getByText('Sent to the mirror.')).toBeVisible()
+  await expect(field).toHaveValue('')
+  await page.getByRole('button', { name: 'Remove Link' }).click()
+  await expect(page.getByText('The mirror no longer has a calendar link.')).toBeVisible()
+  expect(received).toEqual([
+    {
+      kind: 'setting',
+      key: 'calendarLink',
+      value: 'webcal://p01-caldav.icloud.com/published/2/abc',
+    },
+    { kind: 'setting', key: 'calendarLink', value: null },
+  ])
+})

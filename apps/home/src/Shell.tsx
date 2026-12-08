@@ -1,4 +1,4 @@
-import type { AppProps, Input } from '@studio/bridge'
+import type { AppProps, CapabilityClient, Input } from '@studio/bridge'
 import { AppIcon, boardIcons, homeGrid, PageDots, Rail, railItems, Screen } from '@studio/ui'
 import {
   type ComponentType,
@@ -22,7 +22,8 @@ import {
 } from './navigation.ts'
 
 export interface ShellApp {
-  manifest: { id: string; label: string }
+  /** The app's manifest (app.manifest.json): capabilities left out are none. */
+  manifest: { id: string; label: string; capabilities?: readonly string[] }
   load: () => Promise<{ default: ComponentType<AppProps> }>
 }
 
@@ -32,6 +33,15 @@ export interface ShellProps {
   onInput?: AppProps['onInput'] | undefined
   /** The id of an app to open at start; main.tsx passes the page's `?open=` (see startState). */
   initialApp?: string | null | undefined
+  /**
+   * Joins the host as the open app, for an app whose manifest lists capabilities (AppProps.client):
+   * calls `render` with the app's client once it connects, and with null while it is not
+   * connected. Returns a function that closes the connection. main.tsx passes connectAs, with the
+   * page's ?bridge= address; without it an app gets no client.
+   */
+  connectApp?:
+    | ((app: string, render: (client: CapabilityClient | null) => void) => () => void)
+    | undefined
 }
 
 /** The board's page count (its "pages" default). Paging itself is Phase 3 work. */
@@ -40,7 +50,7 @@ const BOARD_PAGES = 2
 /**
  * The home view: the shell that mounts the other apps (plan p. 8), drawn to the Home view board.
  */
-export default function Shell({ apps, onInput, initialApp = null }: ShellProps) {
+export default function Shell({ apps, onInput, initialApp = null, connectApp }: ShellProps) {
   const iconApps = useMemo(() => iconAppIds(apps), [apps])
   const appIds = useMemo(() => new Set(apps.map((app) => app.manifest.id)), [apps])
   const views = useMemo(() => new Map(apps.map((app) => [app.manifest.id, lazy(app.load)])), [apps])
@@ -84,6 +94,21 @@ export default function Shell({ apps, onInput, initialApp = null }: ShellProps) 
   const View = manifest ? views.get(manifest.id) : undefined
   const open = manifest && View ? { ...manifest, View } : null
 
+  // The open app's own connection, from its opening until it closes, marked with that opening so
+  // that a client of an earlier opening never reaches the app that follows it.
+  const [client, setClient] = useState<{ opened: number; client: CapabilityClient } | null>(null)
+  const joins = open !== null && (open.capabilities?.length ?? 0) > 0 ? open.id : null
+  useEffect(() => {
+    if (joins === null || connectApp === undefined) return
+    const opened = state.opened
+    const stop = connectApp(joins, (joined) => setClient(joined && { opened, client: joined }))
+    return () => {
+      stop()
+      setClient(null)
+    }
+  }, [joins, state.opened, connectApp])
+  const appClient = client?.opened === state.opened ? client.client : null
+
   return (
     <Screen label={open ? open.label : 'Home view'}>
       {open ? null : (
@@ -110,7 +135,7 @@ export default function Shell({ apps, onInput, initialApp = null }: ShellProps) 
         {open ? (
           <AppBoundary key={state.opened} onError={() => update(closeApp(latest.current, open.id))}>
             <Suspense fallback={null}>
-              <open.View onInput={appInput} />
+              <open.View onInput={appInput} client={appClient} />
             </Suspense>
           </AppBoundary>
         ) : null}

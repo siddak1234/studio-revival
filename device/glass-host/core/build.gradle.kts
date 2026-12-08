@@ -43,6 +43,7 @@ dependencies {
 
 val repository: File = rootDir.resolve("../..").canonicalFile
 val schema: File = repository.resolve("packages/bridge/contracts/glass.schema.json")
+val calendarLinks: File = repository.resolve("packages/bridge/test/calendar-links.json")
 val appManifests = fileTree(repository.resolve("apps")) { include("*/app.manifest.json") }
 
 // The ports come from packages/config/vite/dev-ports.ts, through the caller: tooling/preview's
@@ -59,12 +60,14 @@ tasks.register<JavaExec>("runDevHost") {
 
 tasks.test {
     useJUnitPlatform()
-    // The test reruns when the contract, an app manifest or the signature changes.
+    // The test reruns when the contract, the calendar links, an app manifest or the signature changes.
     inputs.file(schema).withPropertyName("glassSchema").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(calendarLinks).withPropertyName("calendarLinks").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(appManifests).withPropertyName("appManifests").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(androidApi23).withPropertyName("androidApi23").withPathSensitivity(PathSensitivity.NONE)
     val main = sourceSets.main.get()
     systemProperty("glass.schema", schema.path)
+    systemProperty("glass.calendarLinks", calendarLinks.path)
     systemProperty("glass.apps", repository.resolve("apps").path)
     jvmArgumentProviders.add(
         CommandLineArgumentProvider {

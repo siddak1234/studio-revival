@@ -60,11 +60,24 @@ interface SpeakerPort {
     fun setVolume(args: Volume): Volume
 }
 
-/** One port per capability the Capability API names (plan p. 6: "camera frame, mic, display, storage, speaker"). */
+/**
+ * Fetches a calendar feed (calendar.feed), from the host, since the feed's server lets no page read
+ * it. It must not block its caller: it calls [done] once, on any thread, with the feed's text, or
+ * with the failure, a feed longer than [limit] characters among them.
+ */
+fun interface FeedPort {
+    fun fetch(url: String, limit: Int, done: (Result<String>) -> Unit)
+}
+
+/**
+ * One port per capability the Capability API names (plan p. 6: "camera frame, mic, display,
+ * storage, speaker"), and the feed the calendar reads. The host's settings live in [storage].
+ */
 class Ports(
     val camera: PermissionPort,
     val mic: PermissionPort,
     val display: DisplayPort,
     val storage: StoragePort,
     val speaker: SpeakerPort,
+    val feed: FeedPort,
 )
