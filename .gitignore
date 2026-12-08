@@ -16,9 +16,5 @@ playwright-report/
 device/provisioning/upstream/
 device/provisioning/readouts/raw/
 
-# Python (services/*): virtualenvs and caches
-.venv/
+# Python (device/provisioning): caches
 __pycache__/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/

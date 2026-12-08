@@ -1,2 +1,0 @@
-# The same settings as the services' pyproject.toml files, for the shared test code here.
-line-length = 100

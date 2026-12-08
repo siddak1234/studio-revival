@@ -8,7 +8,6 @@ import { defaultAllowedOrigins, type Plugin } from 'vite'
 import { WebSocket, WebSocketServer } from 'ws'
 import { DEV_PAIRING_TOKEN } from '../shared.ts'
 import { type Connection, createMockHost, type MockHost, requestIdOf } from './host.ts'
-import { servicesMiddleware } from './services.ts'
 import { requestTarget } from './target.ts'
 
 const appsDir = fileURLToPath(new URL('../../../apps', import.meta.url))
@@ -134,8 +133,8 @@ export const manifestsFrom = (appsDir: string, log: (message: string) => void) =
   )
 
 /**
- * Serves the mock host on the preview's dev server: the Capability API at /ui, the Control
- * protocol at /remote (the paths glass-host serves, decision 12) and the mock services at /api/.
+ * Serves the mock host on the preview's dev server: the Capability API at /ui and the Control
+ * protocol at /remote, the paths glass-host serves (decision 12).
  */
 export function mockHost(): Plugin {
   return {
@@ -147,7 +146,6 @@ export function mockHost(): Plugin {
         pairingToken: DEV_PAIRING_TOKEN,
       })
       if (server.httpServer) serveMockHost(server.httpServer, host, log)
-      server.middlewares.use(servicesMiddleware())
     },
   }
 }
