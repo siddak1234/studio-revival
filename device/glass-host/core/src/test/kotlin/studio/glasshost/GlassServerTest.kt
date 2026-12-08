@@ -24,6 +24,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.http.WebSocketHandshakeException
 import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -174,6 +175,23 @@ class GlassServerTest {
     }
 
     @Test
+    fun `echoes a request id that is a lone surrogate, escaped as JSON_stringify escapes it`() {
+        val h = start()
+        val socket = h.ui("clock")
+        // The id is the escape \ud800, one character to JSON Schema: a RequestId. UTF-8 cannot carry it raw.
+        socket.send("""{"kind":"request","id":"\ud800","app":"clock","capability":"camera","op":"status"}""")
+        assertEquals(success("\ud800", "camera", "status", """{"available":true,"permission":"prompt"}"""), socket.next())
+    }
+
+    @Test
+    fun `takes its message limits from the contract, as glass_schema_json states them`() {
+        val description = (json(Schema.file.readText()).getValue("description") as JsonPrimitive).content
+        val bytes = { limit: Int -> "%,d bytes".format(Locale.US, limit) }
+        assertTrue(description.contains("${bytes(GlassServer.UI_MESSAGE_LIMIT)} on /ui"), description)
+        assertTrue(description.contains("${bytes(GlassServer.REMOTE_MESSAGE_LIMIT)} on /remote"), description)
+    }
+
+    @Test
     fun `closes a second hello's socket with a close frame, not by dropping the connection`() {
         val h = start()
         val socket = h.ui("calendar")
@@ -208,14 +226,6 @@ class GlassServerTest {
         remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"wrong"}""")
         assertEquals(json("""{"kind":"denied","reason":"bad-token"}"""), remote.next())
         assertEquals(1000, remote.awaitClose())
-    }
-
-    @Test
-    fun `denies a request sent before hello`() {
-        val h = start()
-        val socket = h.connect(Side.UI)
-        socket.send(request("1", "clock", "camera", "status"))
-        assertEquals("denied", failureCode("1", socket.next()))
     }
 
     @Test
@@ -265,17 +275,16 @@ class GlassServerTest {
     }
 
     @Test
-    fun `checks the token again at a remote's next hello, and closes the socket on a wrong one`() {
+    fun `ignores what only the host sends from a paired remote, and closes it with a close frame at its next hello`() {
         val h = start()
         val ui = h.ui("calendar")
         val remote = h.remote()
-        remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
-        assertEquals(WELCOME, remote.next())
         remote.send("""{"kind":"welcome","version":1}""")
         remote.send("""{"kind":"denied","reason":"version"}""")
-        remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"wrong"}""")
-        assertEquals(json("""{"kind":"denied","reason":"bad-token"}"""), remote.next())
-        remote.awaitClose()
+        remote.send("""{"kind":"input","input":{"action":"up"}}""")
+        assertEquals(event("control", """{"action":"up"}"""), ui.next())
+        remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
+        assertEquals(1000, remote.awaitClose())
         assertEquals(emptyList<Any>(), remote.drain(quietMillis = 0) + ui.drain())
     }
 
@@ -308,6 +317,9 @@ class GlassServerTest {
         )
         try {
             server.start()
+            val ui = TestSocket.connect(Side.UI, server.uiPort)
+            ui.send("""{"kind":"hello","protocol":"capability","version":1,"app":"calendar"}""")
+            assertEquals(WELCOME, ui.next())
             val paired = TestSocket.connect(Side.REMOTE, server.remotePort)
             paired.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
             assertEquals(WELCOME, paired.next())
@@ -316,15 +328,15 @@ class GlassServerTest {
             assertEquals(1011, failed.awaitClose())
             failed.checkContract()
             // The other socket, and the server, keep serving.
-            paired.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
-            assertEquals(WELCOME, paired.next())
+            paired.send("""{"kind":"input","input":{"action":"select"}}""")
+            assertEquals(event("control", """{"action":"select"}"""), ui.next())
             val remote = TestSocket.connect(Side.REMOTE, server.remotePort)
             remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
             assertEquals(WELCOME, remote.next())
-            remote.checkContract()
-            paired.checkContract()
-            remote.close()
-            paired.close()
+            for (socket in listOf(ui, paired, remote)) {
+                socket.checkContract()
+                socket.close()
+            }
         } finally {
             server.stop()
             Thread.setDefaultUncaughtExceptionHandler(previous)
@@ -332,6 +344,7 @@ class GlassServerTest {
         assertEquals(emptyList<Throwable>(), escaped.toList())
     }
 
+    /** plugin.test.ts's "takes a message of exactly the limit and closes one byte over with 1009", per path. */
     @ParameterizedTest
     @EnumSource(Side::class)
     fun `reads a message of exactly its listener's limit, and closes one a byte longer with 1009`(side: Side) {
@@ -420,12 +433,13 @@ class GlassServerTest {
                 "args" to mapOf("key" to "k".repeat(128), "value" to emoji.repeat(65_536)),
             ),
         )
-        // The sizes GlassServer's limits are set from.
+        // The largest messages the schema's string limits allow, both within the contract's limits.
         assertEquals(788_700, set.toByteArray(Charsets.UTF_8).size)
         val hello = escapedJson(
             mapOf("kind" to "hello", "protocol" to "control", "version" to 1, "pairingToken" to emoji.repeat(256)),
         )
         assertEquals(3_354, hello.toByteArray(Charsets.UTF_8).size)
+        assertTrue(788_700 <= GlassServer.UI_MESSAGE_LIMIT && 3_354 <= GlassServer.REMOTE_MESSAGE_LIMIT)
         val h = start(AppManifests { TEST_MANIFESTS + AppManifest(app, setOf("storage")) })
         RawSocket.open(Side.UI, h.server.uiPort).use { socket ->
             socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "capability", "version" to 1, "app" to app)))
@@ -508,7 +522,7 @@ class GlassServerTest {
     }
 
     private companion object {
-        /** `ws`'s default `maxPayload`, the mock's limit until it set its own 512 KiB. */
+        /** `ws`'s default `maxPayload`, 100 MiB: a few headers announcing it would fill the test heap if reserved. */
         const val WS_DEFAULT_LIMIT = 100L * 1024 * 1024
 
         val WELCOME = json("""{"kind":"welcome","version":1}""")

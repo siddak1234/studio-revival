@@ -41,12 +41,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Messages are handled as the mock host's transport handles them (tooling/preview/mock/plugin.ts):
  * text `JSON.parse` would reject is dropped; a binary message closes the socket with 1003, after the
  * messages before it; a message whose handling fails closes only its socket, with 1011, unless it is
- * a request at `/ui` with a usable id, which is answered with `internal`; and a message over the
- * listener's limit closes the socket with 1009. The limits are set from the contracts
- * ([UI_MESSAGE_LIMIT], [REMOTE_MESSAGE_LIMIT]), not taken from the mock's 1 MiB for both, because
- * Java-WebSocket reserves a frame's whole announced length as soon as its header arrives. Every call
- * into the host runs on one thread, each socket's messages in the order they arrive; a socket's close
- * can reach the host before a message that was still being read, which the host then ignores ([Session]).
+ * a request at `/ui` with a usable id, which is answered with `internal`; a socket whose session
+ * cannot be made is closed with 1011; and a message over the contract's limit for its path
+ * ([UI_MESSAGE_LIMIT], [REMOTE_MESSAGE_LIMIT]) closes the socket with 1009. Every call into the host
+ * runs on one thread, each socket's messages in the order they arrive; a socket's close can reach
+ * the host before a message that was still being read, which the host then ignores ([Session]).
  *
  * Port 0 picks a free port; [uiPort] and [remotePort] report the ports bound. [onFailure] is called,
  * on a library thread, when a listener stops serving after [start] for any reason but [stop]:
@@ -91,7 +90,7 @@ class GlassServer internal constructor(
         InetSocketAddress(LOOPBACK, uiPort),
         "/ui",
         uiMessageLimit,
-        encode = { it.toJson().toString() },
+        encode = { JsonText.write(it.toJson()) },
         connect = connectUi,
         // A request is answered, as the contract answers requests; anything else closes its socket.
         answerFailure = { message ->
@@ -104,7 +103,7 @@ class GlassServer internal constructor(
         InetSocketAddress(remoteAddress, remotePort),
         "/remote",
         remoteMessageLimit,
-        encode = { it.toJson().toString() },
+        encode = { JsonText.write(it.toJson()) },
         connect = connectRemote,
         answerFailure = { null },
     )
@@ -232,7 +231,14 @@ class GlassServer internal constructor(
         override fun onOpen(conn: WebSocket, handshake: ClientHandshake) {
             val link = Link(conn, encode)
             links[conn] = link
-            onHostThread { link.session = connect(link) }
+            onHostThread {
+                try {
+                    link.session = connect(link)
+                } catch (e: Exception) {
+                    // A socket the host cannot take is ended alone, as the mock ends an upgrade it fails on.
+                    conn.close(CloseFrame.UNEXPECTED_CONDITION, "glass-host error")
+                }
+            }
         }
 
         override fun onMessage(conn: WebSocket, message: String) = received(conn, message)
@@ -281,20 +287,19 @@ class GlassServer internal constructor(
 
     internal companion object {
         /**
-         * The largest message `/ui` reads: 1 MiB. Counting only what the schema bounds, with every
-         * string at its maximum length and every character of it written as a `\u` escape (12 bytes
-         * for one outside the Basic Multilingual Plane), the Capability API's largest message, a
-         * storage.set with a 64-character app id and a 65,536-character value, is 788,700 bytes; the
-         * limit is that rounded up to a power of two (README.md, choice 11).
+         * The largest message `/ui` reads: the contract's 1,048,576 bytes (glass.schema.json's
+         * description; `MESSAGE_LIMITS.ui` in packages/bridge). It is above the largest message the
+         * schema's string limits allow, a storage.set with a 64-character app id and a
+         * 65,536-character value with every character written as a `\u` escape, 788,700 bytes.
          */
-        const val UI_MESSAGE_LIMIT = 1 shl 20
+        const val UI_MESSAGE_LIMIT = 1_048_576
 
         /**
-         * The largest message `/remote` reads: 4 KiB, the Control protocol's largest message counted
-         * the same way, a hello with a 256-character pairing token (PairingToken; 3,354 bytes),
-         * rounded up.
+         * The largest message `/remote` reads: the contract's 4,096 bytes (`MESSAGE_LIMITS.remote`),
+         * above its largest message counted the same way, a hello with a 256-character pairing
+         * token, 3,354 bytes.
          */
-        const val REMOTE_MESSAGE_LIMIT = 1 shl 12
+        const val REMOTE_MESSAGE_LIMIT = 4_096
 
         private val LOOPBACK: InetAddress = InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1))
         private const val STOP_TIMEOUT_MILLIS = 2_000

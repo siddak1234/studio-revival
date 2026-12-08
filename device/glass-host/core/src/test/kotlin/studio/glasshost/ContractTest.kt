@@ -117,6 +117,14 @@ class ContractTest {
     }
 
     @Test
+    fun `writes an unpaired surrogate as JSON_stringify does, and a surrogate pair as it is`() {
+        val message = JsonObject(mapOf("k\uDC00" to JsonPrimitive("a\uD800b😀c\uDBFF")))
+        val text = JsonText.write(message)
+        assertEquals("""{"k\udc00":"a\ud800b😀c\udbff"}""", text)
+        assertEquals(message, JsonText.parse(text))
+    }
+
+    @Test
     fun `agrees with the schema on every mutation of every message`() {
         val cases = samples().flatMap { (side, text) -> mutations(json(text)).map { side to it.toString() } } +
             edgeCases()

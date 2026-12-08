@@ -37,7 +37,6 @@ import studio.glasshost.contract.MicRequestRequest
 import studio.glasshost.contract.MicRequestResponse
 import studio.glasshost.contract.MicStatusRequest
 import studio.glasshost.contract.MicStatusResponse
-import studio.glasshost.contract.PairingToken
 import studio.glasshost.contract.RequestId
 import studio.glasshost.contract.SpeakerEvent
 import studio.glasshost.contract.SpeakerGetVolumeRequest
@@ -118,8 +117,9 @@ class GlassHost(
             } catch (violation: ContractViolation) {
                 val m = message as? JsonObject
                 if (m != null && m["kind"].isText("hello")) {
-                    // A hello the schema rejects is refused, and its socket closed (glass.schema.json, CapabilityDenied).
-                    connection.send(CapabilityDenied(capabilityRefusal(m)))
+                    // A first hello the schema rejects is refused, and its socket closed (glass.schema.json,
+                    // CapabilityDenied); a second, whatever it holds, closes the socket with no reply.
+                    if (app == null) connection.send(CapabilityDenied(capabilityRefusal(m)))
                     return end()
                 }
                 // Of the other messages the schema rejects, only a request is answered, if its id can be echoed.
@@ -222,12 +222,15 @@ class GlassHost(
 
         override fun receive(message: JsonElement) {
             if (closed) return
+            val m = message as? JsonObject
+            val isHello = m?.get("kind").isText("hello")
+            // After welcome the host sends the remote nothing: a second hello, whatever it holds, closes the socket.
+            if (paired && isHello) return connection.close()
             val decoded = try {
                 ControlMessage.fromJson(message)
             } catch (violation: ContractViolation) {
-                // A hello the schema rejects is refused, and its socket closed (glass.schema.json, ControlDenied).
-                val m = message as? JsonObject
-                if (m != null && m["kind"].isText("hello")) refuse(controlRefusal(m))
+                // A first hello the schema rejects is refused, and its socket closed (glass.schema.json, ControlDenied).
+                if (m != null && isHello) refuse(controlRefusal(m))
                 return
             }
             when (decoded) {
@@ -292,23 +295,26 @@ private fun capabilityRefusal(hello: JsonObject): CapabilityDeniedReason =
         CapabilityDeniedReason.INVALID
     }
 
-/** Why a Control protocol hello the schema rejects is refused, decided in the mock host's order. */
+/**
+ * Why a Control protocol hello the schema rejects is refused, decided as the mock decides it:
+ * `bad-token` only when the token is the hello's one fault, that is, when the same hello with a
+ * well-formed stand-in token would pass (glass.schema.json, ControlDenied).
+ */
 private fun controlRefusal(hello: JsonObject): ControlDeniedReason = when {
     !hello["protocol"].isText("control") -> ControlDeniedReason.INVALID
     hello["version"].isOtherVersion() -> ControlDeniedReason.VERSION
-    hello["version"].jsonNumber() != 1.0 -> ControlDeniedReason.INVALID
-    hello["pairingToken"].isPairingToken() -> ControlDeniedReason.INVALID
-    else -> ControlDeniedReason.BAD_TOKEN
+    isControlHello(JsonObject(hello + ("pairingToken" to JsonPrimitive(STAND_IN_TOKEN)))) -> ControlDeniedReason.BAD_TOKEN
+    else -> ControlDeniedReason.INVALID
 }
 
-private fun JsonElement?.isPairingToken(): Boolean {
-    if (this == null) return false
-    return try {
-        PairingToken.fromJson(this)
-        true
-    } catch (violation: ContractViolation) {
-        false
-    }
+/** A well-formed pairing token, the mock's stand-in for a hello's own when it asks what else is wrong. */
+private const val STAND_IN_TOKEN = "x"
+
+private fun isControlHello(message: JsonObject): Boolean = try {
+    ControlHello.fromJson(message)
+    true
+} catch (violation: ContractViolation) {
+    false
 }
 
 private fun JsonElement?.isText(value: String): Boolean =

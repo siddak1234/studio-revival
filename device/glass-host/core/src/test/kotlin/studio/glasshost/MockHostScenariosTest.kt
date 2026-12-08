@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
@@ -84,6 +85,24 @@ class MockHostScenariosTest {
             socket.send(request("9", "clock", "storage", "get", """{"key":"k"}"""))
             assertEquals("denied", failureCode("9", socket.next()))
             assertEquals(emptyList<Any>(), socket.drain())
+        }
+
+        @Test
+        fun `denies a request sent before hello`() {
+            val socket = start().connect(Side.UI)
+            socket.send(request("1", "clock", "display", "info"))
+            assertEquals(
+                json("""{"kind":"response","id":"1","ok":false,"error":{"code":"denied","message":"send hello first"}}"""),
+                socket.next(),
+            )
+        }
+
+        @Test
+        fun `closes a socket whose second hello is malformed, without a refusal`() {
+            val socket = start().ui("clock")
+            socket.send("""{"kind":"hello","protocol":"capability","version":2,"app":"clock"}""")
+            socket.awaitClose()
+            assertEquals(emptyList<Any>(), socket.drain(quietMillis = 0))
         }
 
         @Test
@@ -244,6 +263,23 @@ class MockHostScenariosTest {
         fun `refuses the hello, then closes the socket`(hello: String, reason: String) {
             assertRefused(Side.REMOTE, hello, reason)
         }
+
+        @Test
+        fun `closes a paired socket that says hello again, valid or not, and sends it nothing`() {
+            val hello = """"kind":"hello","protocol":"control""""
+            val again = listOf(
+                """{$hello,"version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""",
+                """{$hello,"version":1,"pairingToken":"wrong"}""",
+                """{$hello,"version":2,"pairingToken":"$DEV_PAIRING_TOKEN"}""",
+            )
+            val h = start()
+            for (message in again) {
+                val socket = h.remote()
+                socket.send(message)
+                socket.awaitClose()
+                assertEquals(emptyList<Any>(), socket.drain(quietMillis = 0), message)
+            }
+        }
     }
 
     @Nested
@@ -283,11 +319,45 @@ class MockHostScenariosTest {
         }
 
         @Test
-        fun `stays up after an upgrade whose path does not parse as a URL path`() {
+        fun `ignores upgrades for other targets, including ones that do not parse, and stays up`() {
             val h = start()
-            val (raw, status) = RawSocket.upgrade(Side.UI, h.server.uiPort, "//")
-            raw.use { assertTrue(status.startsWith("HTTP/1.1 404 "), status) }
+            // The mock leaves such an upgrade unanswered, for another listener; glass-host refuses it.
+            for (target in listOf("//", "//ui", "http://[::1/ui", "/elsewhere")) {
+                val (raw, status) = RawSocket.upgrade(Side.UI, h.server.uiPort, target)
+                raw.use { assertTrue(status.startsWith("HTTP/1.1 404 "), "$target: $status") }
+            }
             h.ui("clock")
+        }
+
+        @Test
+        fun `ends an upgrade whose handling fails, and stays up`() {
+            // plugin.test.ts also checks the mock's log; glass-host keeps none.
+            val host = GlassHost(AppManifests { emptyList() }, PairingCheck { it == DEV_PAIRING_TOKEN }, fakePorts())
+            val stopped = Collections.synchronizedList(ArrayList<IOException>())
+            val server = GlassServer(
+                uiPort = 0,
+                remoteAddress = IPV4_LOOPBACK,
+                remotePort = 0,
+                onFailure = { stopped.add(it) },
+                uiMessageLimit = GlassServer.UI_MESSAGE_LIMIT,
+                remoteMessageLimit = GlassServer.REMOTE_MESSAGE_LIMIT,
+                connectUi = { _: Connection<CapabilityMessage> -> throw IllegalStateException("connectUi failed") },
+                connectRemote = host::connectRemote,
+            )
+            try {
+                server.start()
+                val ui = TestSocket.connect(Side.UI, server.uiPort)
+                assertNotEquals(1000, ui.awaitClose())
+                val remote = TestSocket.connect(Side.REMOTE, server.remotePort)
+                remote.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}""")
+                assertEquals(json("""{"kind":"welcome","version":1}"""), remote.next())
+                ui.checkContract()
+                remote.checkContract()
+                remote.close()
+            } finally {
+                server.stop()
+            }
+            assertEquals(emptyList<IOException>(), stopped.toList())
         }
     }
 
@@ -355,6 +425,9 @@ class MockHostScenariosTest {
                 Arguments.of("""{$hello,"pairingToken":123}""", "bad-token"),
                 Arguments.of("""{$hello}""", "bad-token"),
                 Arguments.of("""{$hello,"pairingToken":"$DEV_PAIRING_TOKEN","extra":true}""", "invalid"),
+                Arguments.of("""{$hello,"pairingToken":"wrong","extra":true}""", "invalid"),
+                Arguments.of("""{$hello,"pairingToken":"","extra":true}""", "invalid"),
+                Arguments.of("""{"kind":"hello","protocol":"control","pairingToken":""}""", "invalid"),
                 Arguments.of("""{"kind":"hello","protocol":"capability","version":1,"app":"home"}""", "invalid"),
                 Arguments.of("""{"kind":"hello","protocol":"capability","version":2,"app":"home"}""", "invalid"),
                 Arguments.of("""{"kind":"hello","protocol":"control","pairingToken":"$DEV_PAIRING_TOKEN"}""", "invalid"),

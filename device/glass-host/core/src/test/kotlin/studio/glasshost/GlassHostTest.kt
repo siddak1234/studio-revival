@@ -75,17 +75,31 @@ class GlassHostTest {
     }
 
     @Test
-    fun `stops sending a UI socket events as soon as it refuses that socket's next hello`() {
-        // The transport reports the close later (Session.close); events in between must not reach the socket.
-        val refused = ui()
-        val session = host.connectUi(refused)
+    fun `stops sending events to a UI socket once it closes`() {
+        val sent = ui()
+        val session = host.connectUi(sent)
         session.deliver(Side.UI, hello("calendar"))
+        assertEquals(listOf(WELCOME), sent.sent)
+        session.close()
+        val remote = host.connectRemote(remote())
+        remote.deliver(Side.REMOTE, REMOTE_HELLO)
+        remote.deliver(Side.REMOTE, """{"kind":"input","input":{"action":"select"}}""")
+        assertEquals(listOf(WELCOME), sent.sent)
+    }
+
+    @Test
+    fun `stops sending a UI socket events as soon as its second hello closes it`() {
+        // The transport reports the close later (Session.close); events in between must not reach the socket.
+        val closing = ui()
+        val session = host.connectUi(closing)
+        session.deliver(Side.UI, hello("calendar"))
+        // A malformed second hello: no refusal, as for any second hello.
         session.deliver(Side.UI, """{"kind":"hello","protocol":"capability","version":2,"app":"calendar"}""")
         val remote = host.connectRemote(remote())
         remote.deliver(Side.REMOTE, REMOTE_HELLO)
         remote.deliver(Side.REMOTE, """{"kind":"input","input":{"action":"home"}}""")
-        assertEquals(listOf(WELCOME, json("""{"kind":"denied","reason":"version"}""")), refused.sent)
-        assertEquals(1, refused.closes)
+        assertEquals(listOf(WELCOME), closing.sent)
+        assertEquals(1, closing.closes)
     }
 
     @Test
@@ -107,7 +121,7 @@ class GlassHostTest {
     }
 
     @Test
-    fun `relays input read behind a paired remote's refused hello, as the mock does (README, choice 15)`() {
+    fun `relays input read behind a paired remote's second hello, as the mock does (README, choice 15)`() {
         val ui = ui()
         host.connectUi(ui).deliver(Side.UI, hello("calendar"))
         val remote = remote()
@@ -115,7 +129,7 @@ class GlassHostTest {
         session.deliver(Side.REMOTE, REMOTE_HELLO)
         session.deliver(Side.REMOTE, """{"kind":"hello","protocol":"control","version":1,"pairingToken":"wrong"}""")
         session.deliver(Side.REMOTE, """{"kind":"input","input":{"action":"up"}}""")
-        assertEquals(listOf(WELCOME, json("""{"kind":"denied","reason":"bad-token"}""")), remote.sent)
+        assertEquals(listOf(WELCOME), remote.sent)
         assertEquals(1, remote.closes)
         assertEquals(listOf(WELCOME, event("control", """{"action":"up"}""")), ui.sent)
     }
