@@ -4,7 +4,7 @@
 
 What is here is the part that needs neither the Mirror nor an engine: the **engine-independent core**, a Kotlin JVM library. It is the one local WebSocket server of [decision 12](../../docs/plan/README.md#decisions-for-the-owner), serving the Capability API at `/ui` on 127.0.0.1 and the Control protocol at `/remote` on the LAN, with every message typed by Kotlin generated from [`packages/bridge/contracts/glass.schema.json`](../../packages/bridge/contracts/glass.schema.json). It behaves as [`tooling/preview/mock/host.ts`](../../tooling/preview/mock/host.ts), the mock the UI is built against. It also runs on the Mac as a [dev host](#the-dev-host), in place of the mock, and the UI's end-to-end scenarios pass against it as they do against the mock.
 
-Not here yet, because each waits for the Mirror or an open decision: the Android module, the bundled engine ([decision 1](../../docs/plan/README.md#decisions-for-the-owner), open), the Android code behind each capability, the owner-signed APK and setting the default HOME.
+Not here yet: the Android module, the bundled engine (GeckoView 144, else 143: [decision 1](../../docs/plan/README.md#decisions-for-the-owner), which lets the Android app start on an Android 6 emulator before the Mirror is connected), the Android code behind each capability, the owner-signed APK and setting the default HOME, which waits for the Mirror.
 
 ## Build and test
 
@@ -131,7 +131,7 @@ Made where neither the plan, a board, an owner decision nor a contract settles t
 
 Each needs the Mirror, a later phase or the owner, and is not decided here:
 
-- The engine (decision 1), the Android module and the Android code behind each port; where the app manifests come from on the device.
+- Building in the engine (decision 1: GeckoView 144, else 143), the Android module and the Android code behind each port; where the app manifests come from on the device.
 - The ports `/ui` and `/remote` listen on, and the LAN interface for `/remote` (Phase 3: "bind the control channel to the trusted LAN", p. 18).
 - TLS for `/remote` ([decision 13](../../docs/plan/README.md#decisions-for-the-owner)).
 - Whether `/ui` checks a connecting page's origin and Host header, as the mock now does so that it serves only pages on the Mac. The bundled UI's origin depends on how the web bundle reaches the host, which is open (Phase 2); until then any local client can say hello as any app.

@@ -57,8 +57,8 @@ export function closeApp(state: HomeState, app: string): HomeState {
 
 /**
  * The app each board icon opens: an app whose manifest label equals the icon's label. Icons with no
- * such app open nothing. Which app "Gallery" is waits for the first-page lineup, a pick the plan
- * leaves open (p. 2).
+ * such app open nothing. Gallery opens Photos, whose manifest is labelled Gallery (the first-page
+ * lineup, the owner's pick of 2026-12-08).
  */
 export function iconAppIds(apps: ReadonlyArray<{ manifest: { id: string; label: string } }>) {
   return boardIcons.map(
