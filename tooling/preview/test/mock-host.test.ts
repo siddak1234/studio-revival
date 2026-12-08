@@ -533,6 +533,26 @@ describe('fetchFeed', () => {
     )
   })
 
+  it('gives up once the whole fetch passes its deadline, however slowly the server sends', async () => {
+    let drip: ReturnType<typeof setInterval> | undefined
+    await withFeedServer(
+      (response) => {
+        response.writeHead(200)
+        // A byte every 50 ms: each arrives quickly, and the feed never ends.
+        drip = setInterval(() => response.write('A'), 50)
+        response.on('close', () => clearInterval(drip))
+      },
+      async (url) => {
+        const started = Date.now()
+        await expect(fetchFeed(url, 1000, 300)).rejects.toThrow(
+          "the calendar's server took too long",
+        )
+        expect(Date.now() - started).toBeLessThan(3000)
+      },
+    )
+    clearInterval(drip)
+  })
+
   it('stops reading a feed once it passes the limit', async () => {
     const endless = 64 * 1024 * 1024
     let written = 0

@@ -5,15 +5,23 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The dev host's calendar feed: fetched over HTTP on a thread of its own, as the Android module's
- * will be, so the host thread never waits on the network. Gives up after [timeoutMillis] to connect
- * or to read, and stops reading once the feed passes its limit.
+ * will be, so the host thread never waits on the network. Gives up [timeoutMillis] after the fetch
+ * starts, however slowly the server sends, as the mock's fetch does, and stops reading once the
+ * feed passes its limit.
  */
 class HttpFeed(private val timeoutMillis: Int = 20_000) : FeedPort {
     private val threads = Executors.newCachedThreadPool { task ->
         Thread(task, "glass-host feed").apply { isDaemon = true }
+    }
+
+    /** Cuts off a fetch still going at its deadline: the connection's own timeouts are per read. */
+    private val deadlines = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "glass-host feed deadline").apply { isDaemon = true }
     }
 
     override fun fetch(url: String, limit: Int, done: (Result<String>) -> Unit) {
@@ -25,6 +33,16 @@ class HttpFeed(private val timeoutMillis: Int = 20_000) : FeedPort {
         connection.connectTimeout = timeoutMillis
         connection.readTimeout = timeoutMillis
         connection.setRequestProperty("Accept", "text/calendar, */*")
+        val late = AtomicBoolean(false)
+        val deadline = deadlines.schedule(
+            {
+                late.set(true)
+                // Closes the socket, so a read blocked on it ends with an IOException.
+                connection.disconnect()
+            },
+            timeoutMillis.toLong(),
+            TimeUnit.MILLISECONDS,
+        )
         try {
             val status = connection.responseCode
             if (status !in 200..299) throw IOException("the calendar's server answered HTTP $status")
@@ -38,9 +56,18 @@ class HttpFeed(private val timeoutMillis: Int = 20_000) : FeedPort {
                     if (text.length > limit) throw IOException("the calendar is longer than the host takes")
                 }
             }
+            if (late.get()) throw IOException(TOO_SLOW)
             return text.toString()
+        } catch (e: IOException) {
+            if (late.get()) throw IOException(TOO_SLOW, e)
+            throw e
         } finally {
+            deadline.cancel(false)
             connection.disconnect()
         }
+    }
+
+    private companion object {
+        const val TOO_SLOW = "the calendar's server took too long"
     }
 }

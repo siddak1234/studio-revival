@@ -46,7 +46,7 @@ test('Calendar joins the host as itself and shows the calendar at the link the p
     await expect(glass.getByRole('region', { name: 'Calendar' })).toBeVisible()
 
     // No link yet: the host answers that none is set, through Calendar's own socket.
-    const unset = glass.getByText('link on the phone remote')
+    const unset = glass.getByText('No calendar yet.', { exact: false })
     await expect(unset).toBeVisible()
 
     // The phone remote sets the link, as its sheet does; Calendar loads it at once.

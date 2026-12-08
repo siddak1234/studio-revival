@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test'
-import { openApp } from './glass.ts'
+import { openApp, type StandIn } from './glass.ts'
 
 /**
  * The Apple-style apps (owner's decisions, 2026-12-08), each state at the panel's 1080x1920.
@@ -15,6 +15,8 @@ interface Screen {
   /** What shows once the app's data is in. */
   ready?: (page: Page) => Locator
   steps?: Parameters<typeof openApp>[3]
+  /** What the stand-in host holds, if not its calendar link. */
+  standIn?: StandIn
 }
 
 const screens: Screen[] = [
@@ -56,6 +58,13 @@ const screens: Screen[] = [
     ready: (page) => page.getByText('Lunch with Sam'),
   },
   {
+    name: 'calendar-no-link',
+    app: 'calendar',
+    window: 'Calendar',
+    standIn: { calendarLink: null },
+    ready: (page) => page.getByText('No calendar yet.', { exact: false }),
+  },
+  {
     name: 'calendar-day',
     app: 'calendar',
     window: 'Calendar',
@@ -78,7 +87,7 @@ const screens: Screen[] = [
 
 for (const screen of screens) {
   test(`${screen.name} matches its baseline`, async ({ page }) => {
-    await openApp(page, screen.app, screen.window, screen.steps)
+    await openApp(page, screen.app, screen.window, screen.steps, screen.standIn)
     if (screen.ready) await expect(screen.ready(page)).toBeVisible()
     await expect(page).toHaveScreenshot(`${screen.name}.png`)
   })

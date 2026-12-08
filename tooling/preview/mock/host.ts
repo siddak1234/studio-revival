@@ -77,27 +77,35 @@ export interface MockHostOptions {
 /**
  * Fetches the calendar feed at `url`, as glass-host does on the device: from the host, since the
  * feed's server lets no page read it. Reads it as UTF-8 as it arrives, keeping a byte order mark as
- * Java's decoder does, stops once it passes `limit` characters, and gives up after twenty seconds.
+ * Java's decoder does, stops once it passes `limit` characters, and gives up `timeoutMs` after it
+ * starts, however slowly the server sends, as glass-host's dev feed does (HttpFeed).
  */
-export async function fetchFeed(url: string, limit: number): Promise<string> {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(20_000),
-    headers: { accept: 'text/calendar, */*' },
-  })
-  if (!response.ok) throw new Error(`the calendar's server answered HTTP ${response.status}`)
-  const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
-  let text = ''
-  // Leaving the loop by throwing cancels the body, so a feed past the limit is not read on.
-  for await (const chunk of response.body ?? []) {
-    text += decoder.decode(chunk, { stream: true })
+export async function fetchFeed(url: string, limit: number, timeoutMs = 20_000): Promise<string> {
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { accept: 'text/calendar, */*' },
+    })
+    if (!response.ok) throw new Error(`the calendar's server answered HTTP ${response.status}`)
+    const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
+    let text = ''
+    // Leaving the loop by throwing cancels the body, so a feed past the limit is not read on.
+    for await (const chunk of response.body ?? []) {
+      text += decoder.decode(chunk, { stream: true })
+      if (text.length > limit) throw new Error(TOO_LONG)
+    }
+    text += decoder.decode()
     if (text.length > limit) throw new Error(TOO_LONG)
+    return text
+  } catch (error) {
+    // The timeout's own error, from the fetch or from reading its body.
+    if (error instanceof DOMException && error.name === 'TimeoutError') throw new Error(TOO_SLOW)
+    throw error
   }
-  text += decoder.decode()
-  if (text.length > limit) throw new Error(TOO_LONG)
-  return text
 }
 
 const TOO_LONG = 'the calendar is longer than the host takes'
+const TOO_SLOW = "the calendar's server took too long"
 
 /** What a failure says, from whatever was thrown. */
 export const messageOf = (error: unknown) =>

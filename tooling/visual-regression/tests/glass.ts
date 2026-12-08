@@ -32,15 +32,21 @@ interface Request {
   args?: { key?: string }
 }
 
+/** What the stand-in host holds: a calendar link, or none, as before the phone remote sets one. */
+export interface StandIn {
+  calendarLink: string | null
+}
+
 /**
- * The stand-in host's answer to an app's request: a calendar link is set, and its feed is the
- * sample calendar (@studio/data/testing). It answers nothing else, which no screen asks for.
+ * The stand-in host's answer to an app's request: the calendar link it holds, and the sample
+ * calendar (@studio/data/testing) as that link's feed. It answers nothing else, which no screen
+ * asks for.
  */
-function answer({ id, capability, op, args }: Request): object {
+function answer({ id, capability, op, args }: Request, { calendarLink }: StandIn): object {
   const result =
     capability === 'settings' && op === 'get'
-      ? { key: args?.key, value: CALENDAR_LINK }
-      : capability === 'calendar' && op === 'feed'
+      ? { key: args?.key, value: calendarLink }
+      : capability === 'calendar' && op === 'feed' && calendarLink !== null
         ? { text: SAMPLE_CALENDAR }
         : null
   return result === null
@@ -61,6 +67,7 @@ export async function openApp(
   id: string,
   window: string,
   steps: ReadonlyArray<{ input: string; after: (page: Page) => Locator }> = [],
+  standIn: StandIn = { calendarLink: CALENDAR_LINK },
 ): Promise<void> {
   let relay: (action: string) => void = () => {
     throw new Error('the shell never connected to the stand-in host')
@@ -77,7 +84,7 @@ export async function openApp(
             socket.send(JSON.stringify({ kind: 'event', topic: 'control', data: { action } }))
         }
       } else if (said.kind === 'request') {
-        socket.send(JSON.stringify(answer(said as Request)))
+        socket.send(JSON.stringify(answer(said as Request, standIn)))
       }
     })
   })

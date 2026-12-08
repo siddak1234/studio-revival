@@ -28,9 +28,15 @@ const WEEKS_HEIGHT = pt(89) * 5
 /** The hour lines' span in the day view, as the board's twelve hours take it. */
 const HOURS_HEIGHT = pt(44) * 12
 
-/** The height a status line takes, and the all-day row: each taken from the hours. */
-const STATUS_HEIGHT = pt(26)
+/**
+ * The height the status takes, room for two lines and the space under them, and the all-day row's:
+ * each taken from the weeks or the hours, so that the window holds them.
+ */
+const STATUS_HEIGHT = pt(44)
 const ALL_DAY_HEIGHT = pt(38)
+
+/** How many of a day's all-day events its row shows; a "+" says how many more there are. */
+const ALL_DAY_SHOWN = 3
 
 /**
  * The Calendar app's window: the iPhone app's month or day, in dark mode. `status` says why no
@@ -68,6 +74,7 @@ export function Calendar({
   )
 }
 
+/** Why no events show, in up to two lines. */
 function Status({ text }: { text: string | null }) {
   if (text === null) return null
   return (
@@ -77,9 +84,7 @@ function Status({ text }: { text: string | null }) {
         color: color.secondaryLabel,
         margin: 0,
         height: STATUS_HEIGHT,
-        whiteSpace: 'nowrap',
         overflow: 'hidden',
-        textOverflow: 'ellipsis',
       }}
     >
       {text}
@@ -110,8 +115,8 @@ function Month({ month, status }: { month: CalendarMonth; status: string | null 
     cells.slice(week * 7, week * 7 + 7),
   )
   // A month that reaches into a sixth week shares the five weeks' height, with room for one
-  // event a day.
-  const weekHeight = WEEKS_HEIGHT / weeks.length
+  // event a day; a status takes its height from the weeks.
+  const weekHeight = (WEEKS_HEIGHT - (status === null ? 0 : STATUS_HEIGHT)) / weeks.length
   const shown = weeks.length > 5 ? 1 : 2
   const todayColumn = (month.firstWeekday + month.today - 1) % 7
   return (
@@ -368,7 +373,7 @@ function AllDay({ events }: { events: readonly DayEvent[] }) {
       <span style={{ ...type.caption1, width: LABELS - pt(6), color: color.secondaryLabel }}>
         all-day
       </span>
-      {events.map((event, index) => (
+      {events.slice(0, ALL_DAY_SHOWN).map((event, index) => (
         <span
           // biome-ignore lint/suspicious/noArrayIndexKey: the place in the day is the identity.
           key={index}
@@ -380,11 +385,19 @@ function AllDay({ events }: { events: readonly DayEvent[] }) {
             background: tint.fill,
             color: tint.text,
             whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'clip',
+            minWidth: 0,
           }}
         >
           {event.title}
         </span>
       ))}
+      {events.length > ALL_DAY_SHOWN ? (
+        <span style={{ ...type.caption1, color: color.secondaryLabel, whiteSpace: 'nowrap' }}>
+          +{events.length - ALL_DAY_SHOWN}
+        </span>
+      ) : null}
     </div>
   )
 }

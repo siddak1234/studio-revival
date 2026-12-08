@@ -24,8 +24,8 @@ type Loaded =
 /** What the window says while it shows no calendar. */
 const status: Record<Exclude<Loaded['state'], 'ready'>, string | null> = {
   loading: null,
-  unset: "Add your calendar's link on the phone remote: Studio Mirror, then Calendar Link.",
-  invalid: 'Your calendar link gives no calendar. Check it on the phone remote.',
+  unset: 'No calendar yet. Add its link on the phone remote, under Studio Mirror.',
+  invalid: 'That link is not a calendar. Check it on the phone remote.',
   failed: 'Your calendar could not be loaded. The mirror tries again every 15 minutes.',
 }
 

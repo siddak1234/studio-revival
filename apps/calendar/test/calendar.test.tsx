@@ -106,17 +106,21 @@ describe('Calendar', () => {
     expect(html).not.toContain('all-day')
   })
 
-  it("shows the day's all-day events in a row above its hours", () => {
+  it("shows the day's all-day events in a row above its hours, three of them at most", () => {
     const html = renderToStaticMarkup(
       <Calendar tab="Day" month={{ ...december, today: 25, weekday: 'Friday' }} />,
     )
     expect(html).toContain('all-day')
     expect(html).toContain('>Christmas</span>')
+    const busy = { ...december, events: { 8: ['A', 'B', 'C', 'D', 'E'].map(allDay) } }
+    const crowded = renderToStaticMarkup(<Calendar tab="Day" month={busy} />)
+    expect(crowded).toContain('>C</span>')
+    expect(crowded).not.toContain('>D</span>')
+    expect(crowded).toContain('+2')
   })
 
   it('says why no events show, in either tab', () => {
-    // The markup escapes the apostrophe in the full sentence.
-    const why = 'link on the phone remote'
+    const why = 'No calendar yet. Add its link on the phone remote, under Studio Mirror.'
     for (const tab of ['Month', 'Day'] as const) {
       const empty = { ...december, events: {} }
       expect(renderToStaticMarkup(<Calendar tab={tab} month={empty} status={why} />)).toContain(why)

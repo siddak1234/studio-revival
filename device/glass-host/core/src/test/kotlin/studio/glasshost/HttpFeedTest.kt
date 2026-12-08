@@ -30,9 +30,9 @@ class HttpFeedTest {
         }
     }
 
-    private fun fetch(path: String, limit: Int = CALENDAR_FEED_LIMIT): Result<String> {
+    private fun fetch(path: String, limit: Int = CALENDAR_FEED_LIMIT, feed: HttpFeed = HttpFeed()): Result<String> {
         val result = CompletableFuture<Result<String>>()
-        HttpFeed().fetch("http://127.0.0.1:${server.address.port}$path", limit) { result.complete(it) }
+        feed.fetch("http://127.0.0.1:${server.address.port}$path", limit) { result.complete(it) }
         return result.get(20, TimeUnit.SECONDS)
     }
 
@@ -47,6 +47,29 @@ class HttpFeedTest {
     fun `fails on an answer other than 2xx`() {
         serve("/gone.ics", 404, ByteArray(0))
         assertEquals("the calendar's server answered HTTP 404", fetch("/gone.ics").exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun `gives up once the whole fetch passes its deadline, however slowly the server sends`() {
+        server.createContext("/slow.ics") { exchange ->
+            try {
+                exchange.sendResponseHeaders(200, 0)
+                exchange.responseBody.use { body ->
+                    // A byte every 100 ms: each read is quick, and the feed never ends.
+                    repeat(200) {
+                        body.write('A'.code)
+                        body.flush()
+                        Thread.sleep(100)
+                    }
+                }
+            } catch (closed: IOException) {
+                // The feed's reader hung up.
+            }
+        }
+        val started = System.nanoTime()
+        val result = fetch("/slow.ics", feed = HttpFeed(timeoutMillis = 500))
+        assertEquals("the calendar's server took too long", result.exceptionOrNull()?.message)
+        assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(5), "it waited past its deadline")
     }
 
     @Test
