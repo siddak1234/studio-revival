@@ -74,9 +74,9 @@ Items that belong to one section are listed in that section. These belong to non
 - **The render proxy's track.** See [Phase 5](phase-5-photoreal-and-order.md#not-settled-by-the-plan).
 - **Where the services run once the mirror is in use.** The plan runs them on the Mac while developing: "Services run locally via Docker" (p. 18). It names no host for catalog, tryon and weather-proxy (p. 7) once the mirror is in use, though Phase 3's gate needs weather "live" (p. 21).
 - **Work the plan names but gives no phase:**
-  - contract tests: "The Capability API, Control protocol, and service specs each get conformance tests, so a change on one side that breaks the contract fails CI, not the device" (p. 22), and `pnpm test` (CLAUDE.md); no phase or track sets up the CI this assumes;
+  - contract tests: "The Capability API, Control protocol, and service specs each get conformance tests, so a change on one side that breaks the contract fails CI, not the device" (p. 22), and `pnpm test` (CLAUDE.md); no phase or track sets up the CI this assumes. *Status 2026-12-08:* [.github/workflows/checks.yml](../../.github/workflows/checks.yml) runs `pnpm lint`, `typecheck`, `test`, `build` and `test:e2e`, and glass-host's Gradle tests, on every pull request and on main; `pnpm test:visual` runs on the Mac, where its baseline was rendered;
   - the "local device agent" in Rust: "a small, robust local device agent" (p. 10), listed in `native/rust` (p. 7);
-  - the provisioning wrappers: `device/provisioning` holds "thin wrappers over upstream tools; vendors no exploits" (p. 7);
+  - the provisioning wrappers: `device/provisioning` holds "thin wrappers over upstream tools; vendors no exploits" (p. 7). *Status 2026-12-08:* the Phase 1 read-out and its steps are there ([Phase 1](phase-1-identify-and-access.md#status));
   - the speaker and mic uses: "UI feedback, media, voice responses" and "wake + voice commands on the home view" (p. 11).
 
 ## Where each part of the plan lands
