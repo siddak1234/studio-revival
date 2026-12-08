@@ -3,9 +3,10 @@ import { openApp } from './glass.ts'
 
 /**
  * The Apple-style apps (owner's decisions, 2026-12-08), each state at the panel's 1080x1920.
- * Clock and Weather show live data, here from recorded answers at a frozen time (glass.ts); the
- * others show their sample data until theirs is wired. Each state the phone remote reaches is
- * reached through the remote's input, as on the glass, and each screen waits for its data.
+ * Clock, Weather and Calendar show live data, here from recorded answers and the sample calendar
+ * at a frozen time (glass.ts); the others show their sample data until theirs is wired. Each state
+ * the phone remote reaches is reached through the remote's input, as on the glass, and each screen
+ * waits for its data.
  */
 interface Screen {
   name: string
@@ -48,7 +49,12 @@ const screens: Screen[] = [
     window: 'Weather',
     ready: (page) => page.getByText('MY LOCATION'),
   },
-  { name: 'calendar-month', app: 'calendar', window: 'Calendar' },
+  {
+    name: 'calendar-month',
+    app: 'calendar',
+    window: 'Calendar',
+    ready: (page) => page.getByText('Lunch with Sam'),
+  },
   {
     name: 'calendar-day',
     app: 'calendar',

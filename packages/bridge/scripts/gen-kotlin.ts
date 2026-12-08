@@ -134,6 +134,19 @@ function only(node: Node, where: string, allowed: readonly string[]): void {
   }
 }
 
+/** The values of a string enum, each a string, at least one, none twice. */
+function enumValues(node: Node, where: string): string[] {
+  only(node, where, ['enum', 'type', 'title', 'description'])
+  if (node.type !== undefined && node.type !== 'string') fail(where, 'enums must be of strings')
+  const values = node.enum
+  if (!Array.isArray(values) || values.length === 0) fail(where, 'enum must list values')
+  const strings = values.map((v) =>
+    typeof v === 'string' ? v : fail(where, 'enums must be of strings'),
+  )
+  if (new Set(strings).size !== strings.length) fail(where, 'enum values must be unique')
+  return strings
+}
+
 function docOf(node: Node): string[] {
   return typeof node.description === 'string' ? [node.description] : []
 }
@@ -248,6 +261,13 @@ class Model {
       } else if (node.type === 'object') {
         this.#declare(
           { kind: 'object', name: key, doc: docOf(node), fields: [], parents: [] },
+          where,
+        )
+      } else if (node.enum !== undefined) {
+        // A string enum of its own, such as SettingKey: one Kotlin enum, shared by every property
+        // that refers to it.
+        this.#declare(
+          { kind: 'enum', name: key, doc: docOf(node), values: enumValues(node, where) },
           where,
         )
       }
@@ -439,6 +459,7 @@ class Model {
       only(node, where, ['$ref'])
       const key = this.#ref(node.$ref, where)
       const decl = this.types.get(key)
+      if (decl?.kind === 'enum') return { name, kind: 'enum', type: decl.name }
       if (decl !== undefined && decl.kind !== 'alias') return { name, kind: 'ref', type: decl.name }
       // A scalar definition is checked inline, so the property keeps its Kotlin scalar type, and
       // the definition's description with it.
@@ -446,16 +467,11 @@ class Model {
       return { name, doc: docOf(definition), ...this.#scalar(definition, `#/$defs/${key}`, key) }
     }
     if (node.enum !== undefined) {
-      only(node, where, ['enum', 'type', 'title', 'description'])
-      if (node.type !== undefined && node.type !== 'string') fail(where, 'enums must be of strings')
-      const values = node.enum
-      if (!Array.isArray(values) || values.length === 0) fail(where, 'enum must list values')
-      const strings = values.map((v) =>
-        typeof v === 'string' ? v : fail(where, 'enums must be of strings'),
-      )
-      if (new Set(strings).size !== strings.length) fail(where, 'enum values must be unique')
       const type = parent + pascal(name)
-      this.#declare({ kind: 'enum', name: type, doc: docOf(node), values: strings }, where)
+      this.#declare(
+        { kind: 'enum', name: type, doc: docOf(node), values: enumValues(node, where) },
+        where,
+      )
       this.order.push(type)
       return { name, kind: 'enum', type }
     }

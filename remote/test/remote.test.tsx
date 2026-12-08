@@ -182,7 +182,14 @@ describe('each control sends its Input', () => {
     const send = () => {}
     expect(renderToStaticMarkup(<Remote connected send={send} />)).not.toContain('Upload Photos')
     const open = renderToStaticMarkup(<Remote connected send={send} sheet />)
-    for (const text of ['Upload Photos', 'Calendar Link', 'Not set']) expect(open).toContain(text)
+    for (const text of [
+      'Upload Photos',
+      'aria-label="Calendar link"',
+      'Save Link',
+      'Remove Link',
+    ]) {
+      expect(open).toContain(text)
+    }
     let closed = 0
     const sheet = [...elements(Sheet({ onClose: () => closed++ }))]
     ;(button(sheet, 'Close').props.onClick as () => void)()

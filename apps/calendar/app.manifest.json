@@ -1,1 +1,1 @@
-{ "id": "calendar", "label": "Calendar", "capabilities": [] }
+{ "id": "calendar", "label": "Calendar", "capabilities": ["calendar", "settings"] }

@@ -11,6 +11,7 @@ val TEST_MANIFESTS = listOf(
     AppManifest("clock", setOf("storage", "speaker", "camera", "display")),
     AppManifest("weather", setOf("storage")),
     AppManifest("calendar", emptySet()),
+    AppManifest("agenda", setOf("settings", "calendar")),
 )
 
 /** The repository's apps/<name>/app.manifest.json files, read as the dev host reads them. */

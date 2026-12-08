@@ -12,6 +12,7 @@ import {
   VoiceIcon,
 } from './icons.tsx'
 import { Sheet } from './Sheet.tsx'
+import type { SetSetting } from './start.ts'
 
 export interface RemoteProps {
   /** True once the mirror has welcomed this remote (the Control protocol's hello, answered). */
@@ -21,6 +22,8 @@ export interface RemoteProps {
   /** Whether the "Studio Mirror" sheet is open, and how to open or close it. */
   sheet?: boolean
   onSheet?: (open: boolean) => void
+  /** Writes one of the mirror's settings, from the sheet: its calendar link. */
+  setSetting?: SetSetting
 }
 
 /** The board's round buttons, in its order: "Back, Home, Play/pause and Voice" (plan p. 13). */
@@ -35,7 +38,13 @@ const roundButtons = [
  * The phone remote, drawn to the Remote board: "Touch surface; Back, Home, Play/pause and Voice;
  * Open Closet; volume" (plan p. 13). A pure function of its props; main.tsx holds the connection.
  */
-export default function Remote({ connected, send, sheet = false, onSheet }: RemoteProps) {
+export default function Remote({
+  connected,
+  send,
+  sheet = false,
+  onSheet,
+  setSetting,
+}: RemoteProps) {
   return (
     <div style={board.frame}>
       <div style={board.header}>
@@ -99,7 +108,13 @@ export default function Remote({ connected, send, sheet = false, onSheet }: Remo
           </button>
         </div>
       </div>
-      {sheet ? <Sheet onClose={() => onSheet?.(false)} /> : null}
+      {sheet ? (
+        <Sheet
+          onClose={() => onSheet?.(false)}
+          connected={connected}
+          setSetting={setSetting ?? (() => undefined)}
+        />
+      ) : null}
     </div>
   )
 }

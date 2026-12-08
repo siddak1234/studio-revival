@@ -7,7 +7,7 @@ import { discoverApps } from '@studio/config/app-registry'
 import { defaultAllowedOrigins, type Plugin } from 'vite'
 import { WebSocket, WebSocketServer } from 'ws'
 import { DEV_PAIRING_TOKEN } from '../shared.ts'
-import { type Connection, createMockHost, type MockHost, requestIdOf } from './host.ts'
+import { type Connection, createMockHost, type MockHost, messageOf, requestIdOf } from './host.ts'
 import { requestTarget } from './target.ts'
 
 const appsDir = fileURLToPath(new URL('../../../apps', import.meta.url))
@@ -24,8 +24,6 @@ export function fromThisMac(request: IncomingMessage): boolean {
     loopbackHost.test(host ?? '') && (origin === undefined || defaultAllowedOrigins.test(origin))
   )
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 interface UpgradeSource {
   on(

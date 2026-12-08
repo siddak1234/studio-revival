@@ -307,8 +307,8 @@ class GlassServer internal constructor(
 
         /**
          * The largest message `/remote` reads: the contract's 4,096 bytes (`MESSAGE_LIMITS.remote`),
-         * above its largest message counted the same way, a hello with a 256-character pairing
-         * token, 3,354 bytes.
+         * above its largest message counted the same way, a setting with a 300-character calendar
+         * link, 3,805 bytes.
          */
         const val REMOTE_MESSAGE_LIMIT = 4_096
 

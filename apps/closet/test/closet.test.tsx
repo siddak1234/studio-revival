@@ -337,7 +337,10 @@ describe('the Closet app', () => {
       subscribed.push(listener)
       return () => undefined
     }
-    expect(renderToStaticMarkup(<ClosetApp onInput={onInput} />)).toBe(render(initialState))
+    // Closet lists no capabilities: the shell gives it no client.
+    expect(renderToStaticMarkup(<ClosetApp onInput={onInput} client={null} />)).toBe(
+      render(initialState),
+    )
     expect(subscribed).toEqual([])
   })
 })

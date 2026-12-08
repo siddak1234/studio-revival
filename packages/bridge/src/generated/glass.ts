@@ -33,6 +33,13 @@ export type Level = number
  */
 export type StorageKey = string
 /**
+ * The host's settings, which only a paired phone remote writes (ControlSetting): calendarLink is the private address of the owner's calendar feed (owner's decisions, 2026-12-08).
+ *
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "SettingKey".
+ */
+export type SettingKey = 'calendarLink'
+/**
  * One variant per capability operation. Camera and mic frames never cross this bridge: the engine captures them itself, and this API carries permission and state only (FUP1-03).
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
@@ -50,6 +57,8 @@ export type CapabilityRequest =
   | StorageRemoveRequest
   | SpeakerGetVolumeRequest
   | SpeakerSetVolumeRequest
+  | SettingsGetRequest
+  | CalendarFeedRequest
 /**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CapabilityResponse".
@@ -73,13 +82,16 @@ export type CapabilitySuccess =
   | StorageRemoveResponse
   | SpeakerGetVolumeResponse
   | SpeakerSetVolumeResponse
+  | SettingsGetResponse
+  | CalendarFeedResponse
 /**
  * Host to UI. An event about a capability goes only to sockets whose app's manifest lists that capability; control events go to every UI socket.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CapabilityEvent".
  */
-export type CapabilityEvent = ControlEvent | CameraEvent | MicEvent | DisplayEvent | SpeakerEvent
+export type CapabilityEvent =
+  ControlEvent | CameraEvent | MicEvent | DisplayEvent | SpeakerEvent | SettingsEvent
 /**
  * What the phone remote board can send (plan p. 13): the touch surface ('Swipe to move · tap to select' on the board), Back, Home, Play/pause, Voice, Open Closet and volume.
  *
@@ -106,10 +118,11 @@ export type CapabilityMessage =
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "ControlMessage".
  */
-export type ControlMessage = ControlHello | ControlInputMessage | Welcome | ControlDenied
+export type ControlMessage =
+  ControlHello | ControlInputMessage | Welcome | ControlDenied | ControlSetting
 
 /**
- * The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. Framing: every message is one JSON object in one UTF-8 text frame; the host closes a socket that sends a binary frame with code 1003, and the clients close a socket that sends them one. A message is at most 1,048,576 bytes on /ui and 4,096 bytes on /remote; the host closes a socket that sends a larger one with code 1009. The host gives the page the /ui address in its ?bridge= query parameter: ws://127.0.0.1:<port>/ui on the glass (Phase 0 choice). This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.
+ * The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. Framing: every message is one JSON object in one UTF-8 text frame; the host closes a socket that sends a binary frame with code 1003, and the clients close a socket that sends them one. A message to the host is at most 1,048,576 bytes on /ui and 4,096 bytes on /remote; the host closes a socket that sends a larger one with code 1009. A message from the host is bounded by the string limits alone; a calendar feed is the longest. The host gives the page the /ui address in its ?bridge= query parameter: ws://127.0.0.1:<port>/ui on the glass (Phase 0 choice). This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.
  */
 export interface GlassContracts {
   [k: string]: unknown
@@ -169,6 +182,27 @@ export interface Volume {
  * via the `definition` "Empty".
  */
 export interface Empty {}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "Setting".
+ */
+export interface Setting {
+  key: SettingKey
+  /**
+   * null when the setting is not set.
+   */
+  value: string | null
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "CalendarFeed".
+ */
+export interface CalendarFeed {
+  /**
+   * The calendar feed (iCalendar, RFC 5545) at the owner's calendar link, fetched by the host, since the feed's server lets no page read it. The host refuses a feed longer than this.
+   */
+  text: string
+}
 /**
  * The first message on a socket. It names the one app that socket speaks for; the page says which app it is, and with one web bundle (decision 14) the host cannot check that claim. The host answers welcome, or CapabilityDenied when it cannot accept the hello, and closes a socket that says hello again, whatever that hello holds.
  *
@@ -326,6 +360,31 @@ export interface SpeakerSetVolumeRequest {
 }
 /**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "SettingsGetRequest".
+ */
+export interface SettingsGetRequest {
+  kind: 'request'
+  id: RequestId
+  app: AppId
+  capability: 'settings'
+  op: 'get'
+  args: {
+    key: SettingKey
+  }
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "CalendarFeedRequest".
+ */
+export interface CalendarFeedRequest {
+  kind: 'request'
+  id: RequestId
+  app: AppId
+  capability: 'calendar'
+  op: 'feed'
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CameraStatusResponse".
  */
 export interface CameraStatusResponse {
@@ -458,6 +517,30 @@ export interface SpeakerSetVolumeResponse {
 }
 /**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "SettingsGetResponse".
+ */
+export interface SettingsGetResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'settings'
+  op: 'get'
+  result: Setting
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "CalendarFeedResponse".
+ */
+export interface CalendarFeedResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'calendar'
+  op: 'feed'
+  result: CalendarFeed
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CapabilityFailure".
  */
 export interface CapabilityFailure {
@@ -541,6 +624,17 @@ export interface SpeakerEvent {
   data: Volume
 }
 /**
+ * A setting the phone remote has just written.
+ *
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "SettingsEvent".
+ */
+export interface SettingsEvent {
+  kind: 'event'
+  topic: 'settings'
+  data: Setting
+}
+/**
  * First message from a remote. Pairing by scanning a QR code on the mirror is the plan's (p. 18); that the QR carries this token is this build's design (Phase 0 choice), and its format is set in Phase 3. The host answers welcome or ControlDenied, and closes a socket that says hello again, whatever that hello holds.
  *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
@@ -559,6 +653,17 @@ export interface ControlHello {
 export interface ControlInputMessage {
   kind: 'input'
   input: Input
+}
+/**
+ * Remote to host, once paired: writes one of the host's settings, or clears it with null. The host keeps it on the device and tells the UIs whose manifest lists settings (SettingsEvent). A calendarLink is an http, https or webcal address in printable ASCII, as Google's and iCloud's are (calendarFeedUrl in packages/bridge and glass-host); the host reads webcal as https and ignores anything else.
+ *
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "ControlSetting".
+ */
+export interface ControlSetting {
+  kind: 'setting'
+  key: SettingKey
+  value: string | null
 }
 /**
  * The host's refusal. To a first hello, after which the host closes the socket: version, the hello is for this protocol but names another version number; bad-token, the hello's only fault is its pairing token, which is missing, malformed or wrong; invalid, any other hello that does not match ControlHello, for example another protocol, no version, or a token with another fault beside it. To input: not-paired, the socket has had no welcome. After welcome the host sends the remote nothing: a second hello closes the socket.

@@ -21,7 +21,9 @@
     "capabilities": {
       "type": "array",
       "description": "Capability API areas this app may use. The host refuses any other (plan p. 11: the Capability API gates every access). The names are glass.schema.json's; a test in packages/bridge keeps them the same.",
-      "items": { "enum": ["camera", "mic", "display", "storage", "speaker"] },
+      "items": {
+        "enum": ["camera", "mic", "display", "storage", "speaker", "settings", "calendar"]
+      },
       "uniqueItems": true
     }
   }

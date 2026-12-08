@@ -254,6 +254,7 @@ class GlassServerTest {
 
                 override fun setVolume(args: Volume) = Volume(args.level * 2)
             },
+            ports.feed,
         )
         val h = start(ports = failing)
         val clock = h.ui("clock")
@@ -428,6 +429,10 @@ class GlassServerTest {
             emptyList<String>(),
             Side.REMOTE.errors("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"${emoji.repeat(257)}"}"""),
         )
+        assertNotEquals(
+            emptyList<String>(),
+            Side.REMOTE.errors("""{"kind":"setting","key":"calendarLink","value":"${emoji.repeat(301)}"}"""),
+        )
         val id = emoji.repeat(64)
         val set = escapedJson(
             mapOf(
@@ -445,7 +450,10 @@ class GlassServerTest {
             mapOf("kind" to "hello", "protocol" to "control", "version" to 1, "pairingToken" to emoji.repeat(256)),
         )
         assertEquals(3_354, hello.toByteArray(Charsets.UTF_8).size)
-        assertTrue(788_700 <= GlassServer.UI_MESSAGE_LIMIT && 3_354 <= GlassServer.REMOTE_MESSAGE_LIMIT)
+        // The largest on /remote: a setting with a 300-character calendar link.
+        val setting = escapedJson(mapOf("kind" to "setting", "key" to "calendarLink", "value" to emoji.repeat(300)))
+        assertEquals(3_805, setting.toByteArray(Charsets.UTF_8).size)
+        assertTrue(788_700 <= GlassServer.UI_MESSAGE_LIMIT && 3_805 <= GlassServer.REMOTE_MESSAGE_LIMIT)
         val h = start(AppManifests { TEST_MANIFESTS + AppManifest(app, setOf("storage")) })
         RawSocket.open(Side.UI, h.server.uiPort).use { socket ->
             socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "capability", "version" to 1, "app" to app)))
@@ -456,6 +464,15 @@ class GlassServerTest {
         RawSocket.open(Side.REMOTE, h.server.remotePort).use { socket ->
             socket.send(hello)
             assertEquals(json("""{"kind":"denied","reason":"bad-token"}"""), socket.next())
+        }
+        RawSocket.open(Side.REMOTE, h.server.remotePort).use { socket ->
+            socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "control", "version" to 1, "pairingToken" to DEV_PAIRING_TOKEN)))
+            assertEquals(WELCOME, socket.next())
+            // Read whole (no 1009), and ignored, as no host fetches a link of emoji: the next hello,
+            // a second one, then closes the socket normally.
+            socket.send(setting)
+            socket.send(escapedJson(mapOf("kind" to "hello", "protocol" to "control", "version" to 1, "pairingToken" to DEV_PAIRING_TOKEN)))
+            assertEquals(1000, socket.closeCode())
         }
     }
 

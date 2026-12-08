@@ -82,8 +82,8 @@ class DevHostTest {
         """{"kind":"hello","protocol":"control","version":1,"pairingToken":"$token"}"""
 
     @Test
-    fun `answers all 11 operations as the mock host does, with the fake device ports`() {
-        manifest("kitchen-sink", listOf("camera", "mic", "display", "storage", "speaker"))
+    fun `answers all 13 operations as the mock host does, with the fake device ports`() {
+        manifest("kitchen-sink", listOf("camera", "mic", "display", "storage", "speaker", "settings", "calendar"))
         start()
         ui("kitchen-sink").checkAllOperations("kitchen-sink")
     }

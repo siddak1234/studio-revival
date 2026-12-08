@@ -3,5 +3,7 @@ export interface AppManifest {
   id: string
   label: string
   shell?: boolean
-  capabilities: Array<'camera' | 'mic' | 'display' | 'storage' | 'speaker'>
+  capabilities: Array<
+    'camera' | 'mic' | 'display' | 'storage' | 'speaker' | 'settings' | 'calendar'
+  >
 }

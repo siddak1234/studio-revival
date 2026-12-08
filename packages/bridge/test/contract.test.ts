@@ -37,6 +37,8 @@ const results: Record<string, unknown> = {
   'storage.remove': {},
   'speaker.getVolume': { level: 0.5 },
   'speaker.setVolume': { level: 0.4 },
+  'settings.get': { key: 'calendarLink', value: null },
+  'calendar.feed': { text: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n' },
 }
 const response = (key: string) => {
   const [capability, op] = key.split('.')
@@ -88,6 +90,21 @@ describe('glass.schema.json', () => {
     { kind: 'event', topic: 'control', data: { action: 'select' } },
     { kind: 'event', topic: 'control', data: { action: 'openApp', app: 'closet' } },
     { kind: 'event', topic: 'speaker', data: { level: 0.5 } },
+    {
+      kind: 'request',
+      id: '5',
+      app: 'calendar',
+      capability: 'settings',
+      op: 'get',
+      args: { key: 'calendarLink' },
+    },
+    { kind: 'request', id: '8', app: 'calendar', capability: 'calendar', op: 'feed' },
+    {
+      kind: 'event',
+      topic: 'settings',
+      data: { key: 'calendarLink', value: 'https://example.com/a.ics' },
+    },
+    { kind: 'event', topic: 'settings', data: { key: 'calendarLink', value: null } },
   ])('accepts capability message %#', (message) => {
     expect(isCapability(message), JSON.stringify(isCapability.errors)).toBe(true)
   })
@@ -138,6 +155,25 @@ describe('glass.schema.json', () => {
     [{ kind: 'denied', reason: 'bad-token' }, "a refusal reason of the Control protocol's"],
     [
       {
+        kind: 'request',
+        id: '1',
+        app: 'calendar',
+        capability: 'settings',
+        op: 'get',
+        args: { key: 'theme' },
+      },
+      'a setting the host does not keep',
+    ],
+    [
+      { kind: 'request', id: '1', app: 'calendar', capability: 'calendar', op: 'feed', args: {} },
+      'arguments to calendar.feed, which takes none',
+    ],
+    [
+      { ...response('calendar.feed'), result: { text: 'x'.repeat(4_194_305) } },
+      'a calendar feed past 4,194,304 characters',
+    ],
+    [
+      {
         kind: 'response',
         id: '1',
         ok: false,
@@ -159,12 +195,23 @@ describe('glass.schema.json', () => {
     { kind: 'input', input: { action: 'openApp', app: 'closet' } },
     { kind: 'denied', reason: 'bad-token' },
     { kind: 'denied', reason: 'invalid' },
+    { kind: 'setting', key: 'calendarLink', value: 'https://example.com/a.ics' },
+    { kind: 'setting', key: 'calendarLink', value: null },
   ])('accepts control message %#', (message) => {
     expect(isControl(message), JSON.stringify(isControl.errors)).toBe(true)
   })
 
   it('rejects a control input without a known action', () => {
     expect(isControl({ kind: 'input', input: { action: 'swipe' } })).toBe(false)
+  })
+
+  it.each([
+    [{ kind: 'setting', key: 'calendarLink', value: '' }, 'an empty link: null clears it'],
+    [{ kind: 'setting', key: 'calendarLink', value: 'x'.repeat(301) }, 'a link past 300'],
+    [{ kind: 'setting', key: 'theme', value: 'dark' }, 'a setting the host does not keep'],
+    [{ kind: 'setting', key: 'calendarLink' }, 'no value'],
+  ])('rejects control message %# (%s)', (message, reason) => {
+    expect(isControl(message), reason).toBe(false)
   })
 
   it("opens only Closet from the remote, the board's one app button", () => {
@@ -182,6 +229,7 @@ describe('glass.schema.json', () => {
       '#/$defs/ControlInputMessage',
       '#/$defs/Welcome',
       '#/$defs/ControlDenied',
+      '#/$defs/ControlSetting',
     ])
   })
 
@@ -286,6 +334,28 @@ describe('ControlClient', () => {
     client.send({ action: 'openApp', app: 'closet' })
     await new Promise((r) => setTimeout(r, 0))
     expect(received[1]).toEqual({ kind: 'input', input: { action: 'openApp', app: 'closet' } })
+  })
+
+  it('sends a valid setting, and null to clear it, and throws once the session has ended', async () => {
+    const [remote, host] = memoryPair()
+    const received: unknown[] = []
+    host.onMessage((message) => {
+      received.push(message)
+      expect(isControl(message), JSON.stringify(isControl.errors)).toBe(true)
+      if ((message as { kind: string }).kind === 'hello') host.send({ kind: 'welcome', version: 1 })
+    })
+    const client = await ControlClient.connect(remote, 'token')
+    client.setSetting('calendarLink', 'https://example.com/a.ics')
+    client.setSetting('calendarLink', null)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(received.slice(1)).toEqual([
+      { kind: 'setting', key: 'calendarLink', value: 'https://example.com/a.ics' },
+      { kind: 'setting', key: 'calendarLink', value: null },
+    ])
+    client.close()
+    expect(() => client.setSetting('calendarLink', null)).toThrow(
+      'the remote is not connected to the mirror',
+    )
   })
 
   it('rejects when the mirror denies the token', async () => {

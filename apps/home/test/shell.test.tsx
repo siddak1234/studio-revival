@@ -266,7 +266,8 @@ describe('Shell', () => {
     expect(html).toMatch(
       /^<main aria-label="Closet" style="[^"]*"><!--\$--><p>function<\/p><!--\/\$--><\/main>$/,
     )
-    expect(Object.keys(received[0] ?? {})).toEqual(['onInput'])
+    // Closet lists no capabilities: it gets no connection of its own.
+    expect(received[0]).toEqual({ onInput: expect.any(Function), client: null })
   })
 
   it('shows the home view for an id no app has', () => {

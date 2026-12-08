@@ -3,7 +3,7 @@ import { apps } from 'virtual:app-registry'
 import type { CapabilityClient } from '@studio/bridge'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { connectShell } from './connect.ts'
+import { connectAs, connectShell } from './connect.ts'
 import Shell from './Shell.tsx'
 
 /**
@@ -21,6 +21,12 @@ const container = document.getElementById('root')
 if (!container) throw new Error('index.html has no #root element')
 const root = createRoot(container)
 
+/** Joins the host as the open app, at the same address as the shell (Shell's connectApp). */
+const connectApp = bridge
+  ? (app: string, render: (client: CapabilityClient | null) => void) =>
+      connectAs(app, { address: bridge, render })
+  : undefined
+
 function render(client: CapabilityClient | null) {
   root.render(
     <StrictMode>
@@ -28,6 +34,7 @@ function render(client: CapabilityClient | null) {
         apps={apps}
         onInput={client ? (listener) => client.onControl(listener) : undefined}
         initialApp={initialApp}
+        connectApp={connectApp}
       />
     </StrictMode>,
   )

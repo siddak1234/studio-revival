@@ -1,3 +1,5 @@
+import { isTimeZone } from './time.ts'
+
 /**
  * The mirror's place, from its own internet address: the owner's decision of 2026-12-08, "internet
  * address only, no fallback". GeoJS answers over HTTPS with no key and allows calls from a web
@@ -19,16 +21,6 @@ export const GEOJS_URL = 'https://get.geojs.io/v1/ip/geo.json'
 export class LocationError extends Error {}
 
 const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
-
-function isTimeZone(zone: string): boolean {
-  if (zone === '') return false
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: zone })
-    return true
-  } catch {
-    return false
-  }
-}
 
 /** The place in GeoJS's answer; throws LocationError when it has no coordinates or time zone. */
 export function placeFromGeoJs(body: unknown): Place {

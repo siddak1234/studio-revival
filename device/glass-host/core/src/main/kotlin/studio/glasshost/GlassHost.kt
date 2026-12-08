@@ -4,6 +4,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import studio.glasshost.contract.CalendarFeed
+import studio.glasshost.contract.CalendarFeedRequest
+import studio.glasshost.contract.CalendarFeedResponse
 import studio.glasshost.contract.CameraEvent
 import studio.glasshost.contract.CameraRequestRequest
 import studio.glasshost.contract.CameraRequestResponse
@@ -26,6 +29,7 @@ import studio.glasshost.contract.ControlEvent
 import studio.glasshost.contract.ControlHello
 import studio.glasshost.contract.ControlInputMessage
 import studio.glasshost.contract.ControlMessage
+import studio.glasshost.contract.ControlSetting
 import studio.glasshost.contract.DisplayInfoRequest
 import studio.glasshost.contract.DisplayInfoResponse
 import studio.glasshost.contract.DisplayKeepAwakeRequest
@@ -38,6 +42,11 @@ import studio.glasshost.contract.MicRequestResponse
 import studio.glasshost.contract.MicStatusRequest
 import studio.glasshost.contract.MicStatusResponse
 import studio.glasshost.contract.RequestId
+import studio.glasshost.contract.Setting
+import studio.glasshost.contract.SettingKey
+import studio.glasshost.contract.SettingsEvent
+import studio.glasshost.contract.SettingsGetRequest
+import studio.glasshost.contract.SettingsGetResponse
 import studio.glasshost.contract.SpeakerEvent
 import studio.glasshost.contract.SpeakerGetVolumeRequest
 import studio.glasshost.contract.SpeakerGetVolumeResponse
@@ -107,6 +116,9 @@ class GlassHost(
     private inner class UiSession(val connection: Connection<CapabilityMessage>) : Session {
         private var app: String? = null
         private var allowed: Set<String> = emptySet()
+
+        /** Read on the feed port's thread too (feed), so it is volatile. */
+        @Volatile
         private var closed = false
 
         override fun receive(message: JsonElement) {
@@ -172,9 +184,32 @@ class GlassHost(
                     "$app's manifest does not list ${request.capability}",
                 )
             }
+            if (request is CalendarFeedRequest) return feed(request)
             // A port that fails, or answers with a value the contract does not allow, throws here;
             // the transport answers the request with internal (GlassServer), as the mock's does.
             connection.send(handle(request))
+        }
+
+        /**
+         * Answers calendar.feed when the feed port does, from the port's thread: so this only sends,
+         * which the connection allows from any thread, and sends nothing once the socket has closed.
+         */
+        private fun feed(request: CalendarFeedRequest) {
+            val link = ports.storage.get(SETTINGS, SettingKey.CALENDAR_LINK.json)
+                ?: return fail(request.id, CapabilityFailureErrorCode.UNAVAILABLE, "no calendar link is set: add it on the phone remote")
+            ports.feed.fetch(link, CALENDAR_FEED_LIMIT) { result ->
+                if (closed) return@fetch
+                val answer = try {
+                    CalendarFeedResponse(request.id, CalendarFeed(result.getOrThrow()))
+                } catch (e: Exception) {
+                    return@fetch fail(
+                        request.id,
+                        CapabilityFailureErrorCode.UNAVAILABLE,
+                        "the calendar could not be fetched: ${e.message ?: e.javaClass.simpleName}",
+                    )
+                }
+                connection.send(answer)
+            }
         }
 
         private fun fail(id: String, code: CapabilityFailureErrorCode, message: String) {
@@ -215,6 +250,9 @@ class GlassHost(
             broadcast(SpeakerEvent(volume))
             SpeakerSetVolumeResponse(request.id, volume)
         }
+        is SettingsGetRequest ->
+            SettingsGetResponse(request.id, Setting(request.args.key, ports.storage.get(SETTINGS, request.args.key.json)))
+        is CalendarFeedRequest -> error("calendar.feed is answered apart, when its feed arrives")
     }
 
     private inner class RemoteSession(private val connection: Connection<ControlMessage>) : Session {
@@ -247,12 +285,30 @@ class GlassHost(
                     } else {
                         connection.send(ControlDenied(ControlDeniedReason.NOT_PAIRED))
                     }
+                is ControlSetting ->
+                    if (paired) {
+                        write(decoded)
+                    } else {
+                        connection.send(ControlDenied(ControlDeniedReason.NOT_PAIRED))
+                    }
                 else -> Unit
             }
         }
 
         override fun close() {
             closed = true
+        }
+
+        /** Keeps a setting, or clears it on null, and tells the UIs whose manifest lists settings. */
+        private fun write(setting: ControlSetting) {
+            // A link the host would not fetch is ignored.
+            val value = setting.value?.let { calendarFeedUrl(it) ?: return }
+            if (value == null) {
+                ports.storage.remove(SETTINGS, setting.key.json)
+            } else {
+                ports.storage.set(SETTINGS, setting.key.json, value)
+            }
+            broadcast(SettingsEvent(Setting(setting.key, value)))
         }
 
         private fun refuse(reason: ControlDeniedReason) {

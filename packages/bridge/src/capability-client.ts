@@ -6,6 +6,7 @@ import type {
   CapabilityRequest,
   CapabilitySuccess,
   Input,
+  SettingKey,
 } from './generated/glass.ts'
 import type { Transport } from './transport.ts'
 
@@ -194,6 +195,18 @@ export class CapabilityClient {
     remove: async (key: string): Promise<void> => {
       await this.call({ capability: 'storage', op: 'remove', args: { key } })
     },
+  }
+
+  /** The host's settings, which only the phone remote writes (glass.schema.json, ControlSetting). */
+  readonly settings = {
+    get: async (key: SettingKey): Promise<string | null> =>
+      (await this.call({ capability: 'settings', op: 'get', args: { key } })).value,
+  }
+
+  /** The owner's calendar feed, which the host fetches from the link the phone remote set. */
+  readonly calendar = {
+    feed: async (): Promise<string> =>
+      (await this.call({ capability: 'calendar', op: 'feed' })).text,
   }
 
   readonly speaker = {

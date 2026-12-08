@@ -170,6 +170,26 @@ class GlassHostTest {
         assertEquals(listOf(WELCOME), ui.sent)
     }
 
+    @Test
+    fun `answers nothing for a feed that arrives after its socket closed`() {
+        var answer: ((Result<String>) -> Unit)? = null
+        val later = GlassHost(
+            AppManifests { TEST_MANIFESTS },
+            PairingCheck { it == DEV_PAIRING_TOKEN },
+            fakePorts { _, _, done -> answer = done },
+        )
+        val remote = later.connectRemote(remote())
+        remote.deliver(Side.REMOTE, REMOTE_HELLO)
+        remote.deliver(Side.REMOTE, """{"kind":"setting","key":"calendarLink","value":"https://example.com/a.ics"}""")
+        val agenda = ui()
+        val session = later.connectUi(agenda)
+        session.deliver(Side.UI, hello("agenda"))
+        session.deliver(Side.UI, """{"kind":"request","id":"1","app":"agenda","capability":"calendar","op":"feed"}""")
+        session.close()
+        answer!!(Result.success("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"))
+        assertEquals(listOf(WELCOME), agenda.sent)
+    }
+
     private companion object {
         val WELCOME = json("""{"kind":"welcome","version":1}""")
         const val REMOTE_HELLO = """{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}"""

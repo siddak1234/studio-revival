@@ -54,6 +54,7 @@ describe('gen-kotlin', () => {
       'JsonPrimitive("input") -> ControlInputMessage.fromJson(o, at)',
       'JsonPrimitive("welcome") -> Welcome.fromJson(o, at)',
       'JsonPrimitive("denied") -> ControlDenied.fromJson(o, at)',
+      'JsonPrimitive("setting") -> ControlSetting.fromJson(o, at)',
     ])
   })
 

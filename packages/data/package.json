@@ -3,10 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The web data the apps show: the mirror's place, from its own internet address, and the National Weather Service forecast for it.",
+  "description": "The web data the apps show: the mirror's place, from its own internet address, the National Weather Service forecast for it, and the owner's calendar, from its iCalendar feed.",
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./testing.ts"
+    "./testing": "./testing.ts",
+    "./licenses": "./build/licenses.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
@@ -17,5 +18,8 @@
     "@types/node": "24.19.4",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "ical.js": "2.2.1"
   }
 }

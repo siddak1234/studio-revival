@@ -84,17 +84,18 @@ describe('main.tsx', () => {
     const [search, render] = start.mock.calls[0] ?? []
     expect(search).toBe('?mirror=ws%3A%2F%2Fm%2Fremote&token=abc')
     const send = (_input: Input) => undefined
-    render?.(true, send)
-    render?.(false, send)
+    const setSetting = () => undefined
+    render?.(true, send, setSetting)
+    render?.(false, send, setSetting)
     const remotes = drawn.map((node) => {
-      // Each draw is <StrictMode><App connected send /></StrictMode>; App draws Remote.
+      // Each draw is <StrictMode><App connected send setSetting /></StrictMode>; App draws Remote.
       if (!isValidElement<{ children: ReactNode }>(node) || node.type !== StrictMode) return node
       const child = node.props.children
       return isValidElement<RemoteProps>(child) && child.type === App ? child.props : child
     })
     expect(remotes).toEqual([
-      { connected: true, send },
-      { connected: false, send },
+      { connected: true, send, setSetting },
+      { connected: false, send, setSetting },
     ])
   })
 

@@ -1,3 +1,4 @@
+import type { CapabilityClient } from './capability-client.ts'
 import type { Input } from './generated/glass.ts'
 
 /**
@@ -12,4 +13,11 @@ export interface AppProps {
    * in apps/home/src/navigation.ts.
    */
   onInput: (listener: (input: Input) => void) => () => void
+  /**
+   * The app's own connection to the host, for an app whose manifest lists capabilities: its hello
+   * names the app, so the host serves it what its manifest lists (glass.schema.json,
+   * CapabilityHello). Null until it connects, while it is down, and for an app that lists none.
+   * The shell opens it when the app opens, keeps it up, and closes it when the app closes.
+   */
+  client: CapabilityClient | null
 }
