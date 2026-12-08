@@ -1,5 +1,5 @@
 /**
- * How a client reaches its host. The UI talks to glass-host's local WebSocket server (decision 3);
+ * How a client reaches its host. The UI talks to glass-host's local WebSocket server (decision 12);
  * nothing above this interface knows which engine or which socket carries the messages, which is
  * what keeps "swap the engine and the UI is unaffected" (plan p. 6) true.
  */

@@ -18,7 +18,8 @@ export const initialState: HomeState = { focus: null, open: null }
 
 /**
  * The app each board icon opens: an app whose manifest label equals the icon's label. Icons with no
- * such app open nothing. Which app "Gallery" is waits for decision 10 (the first-page lineup).
+ * such app open nothing. Which app "Gallery" is waits for the first-page lineup, a pick the plan
+ * leaves open (p. 2).
  */
 export function iconAppIds(apps: ReadonlyArray<{ manifest: { id: string; label: string } }>) {
   return boardIcons.map(
@@ -28,9 +29,10 @@ export function iconAppIds(apps: ReadonlyArray<{ manifest: { id: string; label: 
 
 /**
  * One step of the home view, driven only by the phone remote (plan p. 13: no touch). Arrows move
- * the focus within the board's rows; up and down keep the column index, clamped to the row, so
- * down then up returns to the same icon. Select opens the focused icon's app; Back and Home close
- * it. Other keys wait for the phases that define them.
+ * the focus within the board's rows; up and down keep the column index, clamped to the row they
+ * move to. A vertical move and its reverse therefore come back to the same icon, except from the
+ * middle row's fifth icon, whose column the outer rows lack. Select opens the focused icon's app;
+ * Back and Home close it. Other keys wait for the phases that define them.
  */
 export function step(
   state: HomeState,

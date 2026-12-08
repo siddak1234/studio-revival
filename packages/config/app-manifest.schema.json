@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://studio-revival.local/app-manifest.schema.json",
   "title": "AppManifest",
-  "description": "Each folder in apps/ carries one app.manifest.json. The home view's registry is generated from these at build time, so adding an app touches only its own folder (decision 4, docs/plan/README.md).",
+  "description": "Each folder in apps/ carries one app.manifest.json. The home view's registry is generated from these at build time, so adding an app touches only its own folder (decision 14, docs/plan/README.md).",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "label", "capabilities"],

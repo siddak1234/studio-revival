@@ -7,7 +7,7 @@ import Shell from './Shell.tsx'
 
 /**
  * The host gives its Capability API address as ?bridge=ws://.../ui: the preview harness on the
- * Mac, glass-host on the mirror (decision 3). Without it the shell renders but gets no input.
+ * Mac, glass-host on the mirror (decision 12). Without it the shell renders but gets no input.
  */
 const bridge = new URLSearchParams(location.search).get('bridge')
 

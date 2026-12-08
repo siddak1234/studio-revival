@@ -4,7 +4,7 @@ const PORT = 4173
 
 /**
  * Screenshot tests of the built home view at the panel's 1080x1920 (plan p. 21), in Playwright's
- * Firefox 143 beta build, the nearest desktop engine to GeckoView 143 (decision 6). This is a
+ * Firefox 143 beta build, the nearest desktop engine to GeckoView 143 (decision 19). This is a
  * desktop build, not GeckoView on Android 6, so the snapshots that pass a gate are taken on the
  * unit; these catch regressions on the Mac. Install the engine once with
  * `pnpm --filter @studio/visual-regression exec playwright install firefox-beta`.

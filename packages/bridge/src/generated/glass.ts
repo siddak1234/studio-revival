@@ -44,6 +44,26 @@ export type CapabilityRequest =
  */
 export type CapabilityResponse = CapabilitySuccess | CapabilityFailure
 /**
+ * A successful answer echoes the capability and op it answers, so each result's shape is checked against its operation.
+ *
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "CapabilitySuccess".
+ */
+export type CapabilitySuccess =
+  | CameraStatusResponse
+  | CameraRequestResponse
+  | MicStatusResponse
+  | MicRequestResponse
+  | DisplayInfoResponse
+  | DisplayKeepAwakeResponse
+  | StorageGetResponse
+  | StorageSetResponse
+  | StorageRemoveResponse
+  | SpeakerGetVolumeResponse
+  | SpeakerSetVolumeResponse
+/**
+ * Host to UI. An event about a capability goes only to sockets whose app's manifest lists that capability; control events go to every UI socket.
+ *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CapabilityEvent".
  */
@@ -72,7 +92,7 @@ export type CapabilityMessage =
 export type ControlMessage = ControlHello | ControlInputMessage | Welcome | ControlDenied
 
 /**
- * The two device contracts, served by glass-host's local WebSocket server (decision 3, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.
+ * The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.
  */
 export interface GlassContracts {
   [k: string]: unknown
@@ -130,6 +150,8 @@ export interface Volume {
  */
 export interface Empty {}
 /**
+ * The first message on a socket. It names the one app that socket speaks for; the host closes a socket that says hello again.
+ *
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CapabilityHello".
  */
@@ -274,13 +296,135 @@ export interface SpeakerSetVolumeRequest {
 }
 /**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
- * via the `definition` "CapabilitySuccess".
+ * via the `definition` "CameraStatusResponse".
  */
-export interface CapabilitySuccess {
+export interface CameraStatusResponse {
   kind: 'response'
   id: RequestId
   ok: true
-  result: PermissionStatus | DisplayInfo | KeepAwake | StorageValue | Volume | Empty
+  capability: 'camera'
+  op: 'status'
+  result: PermissionStatus
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "CameraRequestResponse".
+ */
+export interface CameraRequestResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'camera'
+  op: 'request'
+  result: PermissionStatus
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "MicStatusResponse".
+ */
+export interface MicStatusResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'mic'
+  op: 'status'
+  result: PermissionStatus
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "MicRequestResponse".
+ */
+export interface MicRequestResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'mic'
+  op: 'request'
+  result: PermissionStatus
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "DisplayInfoResponse".
+ */
+export interface DisplayInfoResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'display'
+  op: 'info'
+  result: DisplayInfo
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "DisplayKeepAwakeResponse".
+ */
+export interface DisplayKeepAwakeResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'display'
+  op: 'keepAwake'
+  result: KeepAwake
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "StorageGetResponse".
+ */
+export interface StorageGetResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'storage'
+  op: 'get'
+  result: StorageValue
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "StorageSetResponse".
+ */
+export interface StorageSetResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'storage'
+  op: 'set'
+  result: Empty
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "StorageRemoveResponse".
+ */
+export interface StorageRemoveResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'storage'
+  op: 'remove'
+  result: Empty
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "SpeakerGetVolumeResponse".
+ */
+export interface SpeakerGetVolumeResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'speaker'
+  op: 'getVolume'
+  result: Volume
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "SpeakerSetVolumeResponse".
+ */
+export interface SpeakerSetVolumeResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'speaker'
+  op: 'setVolume'
+  result: Volume
 }
 /**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
@@ -292,7 +436,7 @@ export interface CapabilityFailure {
   ok: false
   error: {
     /**
-     * denied: the app's manifest does not list this capability (the Capability API gates every access, plan p. 11).
+     * denied: the socket has not said hello, the request names another app than its hello, or that app's manifest does not list the capability (the Capability API gates every access, plan p. 11).
      */
     code: 'denied' | 'unsupported' | 'invalid' | 'unavailable' | 'internal'
     message: string

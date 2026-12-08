@@ -2,6 +2,7 @@ export type {
   CapabilityCall,
   CapabilityErrorCode,
   CapabilityEventData,
+  CapabilityResult,
   CapabilityTopic,
 } from './capability-client.ts'
 export { CapabilityClient, CapabilityError } from './capability-client.ts'

@@ -14,6 +14,25 @@ ajv.addSchema(schema)
 const isCapability = ajv.compile({ $ref: 'glass.schema.json#/$defs/CapabilityMessage' })
 const isControl = ajv.compile({ $ref: 'glass.schema.json#/$defs/ControlMessage' })
 
+/** A valid result for each operation, keyed `capability.op`. */
+const results: Record<string, unknown> = {
+  'camera.status': { available: true, permission: 'prompt' },
+  'camera.request': { available: true, permission: 'granted' },
+  'mic.status': { available: false, permission: 'denied' },
+  'mic.request': { available: true, permission: 'granted' },
+  'display.info': { width: 1080, height: 1920, density: null, orientation: 'portrait' },
+  'display.keepAwake': { on: true },
+  'storage.get': { value: null },
+  'storage.set': {},
+  'storage.remove': {},
+  'speaker.getVolume': { level: 0.5 },
+  'speaker.setVolume': { level: 0.4 },
+}
+const response = (key: string) => {
+  const [capability, op] = key.split('.')
+  return { kind: 'response', id: '1', ok: true, capability, op, result: results[key] }
+}
+
 describe('glass.schema.json', () => {
   it('generated TypeScript is up to date (run `pnpm gen` after editing the schema)', async () => {
     expect(readFileSync(OUTPUT, 'utf8')).toBe(await generate())
@@ -47,15 +66,16 @@ describe('glass.schema.json', () => {
       op: 'setVolume',
       args: { level: 0.4 },
     },
-    { kind: 'response', id: '1', ok: true, result: { available: true, permission: 'prompt' } },
-    { kind: 'response', id: '2', ok: true, result: { on: true } },
-    { kind: 'response', id: '5', ok: true, result: {} },
     { kind: 'response', id: '6', ok: false, error: { code: 'denied', message: 'not in manifest' } },
     { kind: 'event', topic: 'control', data: { action: 'select' } },
     { kind: 'event', topic: 'control', data: { action: 'openApp', app: 'closet' } },
     { kind: 'event', topic: 'speaker', data: { level: 0.5 } },
   ])('accepts capability message %#', (message) => {
     expect(isCapability(message), JSON.stringify(isCapability.errors)).toBe(true)
+  })
+
+  it.each(Object.keys(results))('accepts the %s response with its own result', (key) => {
+    expect(isCapability(response(key)), JSON.stringify(isCapability.errors)).toBe(true)
   })
 
   it.each([
@@ -81,6 +101,14 @@ describe('glass.schema.json', () => {
     ],
     [{ kind: 'event', topic: 'control', data: { action: 'teleport' } }, 'unknown action'],
     [{ kind: 'hello', protocol: 'capability', version: 2, app: 'home' }, 'unknown version'],
+    [{ ...response('display.info'), result: {} }, 'display.info answered with an empty result'],
+    [{ ...response('camera.status'), result: { on: true } }, "another op's result"],
+    [{ ...response('storage.get'), result: { level: 0.5 } }, "another capability's result"],
+    [
+      { kind: 'response', id: '1', ok: true, result: { available: true, permission: 'prompt' } },
+      'no capability and op echoed',
+    ],
+    [{ ...response('camera.status'), op: 'keepAwake' }, 'op that does not exist for camera'],
   ])('rejects capability message %# (%s)', (message, reason) => {
     expect(isCapability(message), reason).toBe(false)
   })
@@ -103,37 +131,44 @@ describe('glass.schema.json', () => {
   })
 })
 
-/** A minimal host for client tests: answers hello, echoes a fixed result, validates everything it receives. */
-function fakeHost(host: Transport, deniedCapability?: string) {
+/**
+ * A minimal host for client tests. It answers hello, answers each request with its operation's
+ * result (or `answer`'s override), and checks everything it receives and sends against the schema.
+ */
+function fakeHost(
+  host: Transport,
+  options: { denied?: string; answer?: (key: string) => string } = {},
+) {
   const received: unknown[] = []
+  const send = (message: unknown) => {
+    expect(isCapability(message), JSON.stringify(isCapability.errors)).toBe(true)
+    host.send(message)
+  }
   host.onMessage((message) => {
     received.push(message)
     expect(isCapability(message), JSON.stringify(isCapability.errors)).toBe(true)
-    const m = message as { kind: string; id?: string; capability?: string }
-    if (m.kind === 'hello') host.send({ kind: 'welcome', version: 1 })
-    if (m.kind === 'request' && m.capability === deniedCapability) {
-      host.send({ kind: 'response', id: m.id, ok: false, error: { code: 'denied', message: 'no' } })
-    } else if (m.kind === 'request') {
-      host.send({
-        kind: 'response',
-        id: m.id,
-        ok: true,
-        result: { available: true, permission: 'granted' },
-      })
+    const m = message as { kind: string; id?: string; capability?: string; op?: string }
+    if (m.kind === 'hello') send({ kind: 'welcome', version: 1 })
+    if (m.kind !== 'request') return
+    if (m.capability === options.denied) {
+      send({ kind: 'response', id: m.id, ok: false, error: { code: 'denied', message: 'no' } })
+      return
     }
+    const key = `${m.capability}.${m.op}`
+    send({ ...response(options.answer ? options.answer(key) : key), id: m.id })
   })
   return received
 }
 
 describe('CapabilityClient', () => {
-  it('says hello, sends valid requests and resolves results', async () => {
+  it('says hello, sends valid requests and resolves each result', async () => {
     const [ui, host] = memoryPair()
     const received = fakeHost(host)
     const client = await CapabilityClient.connect(ui, 'closet')
-    await expect(client.camera.status()).resolves.toEqual({
-      available: true,
-      permission: 'granted',
-    })
+    await expect(client.camera.status()).resolves.toEqual(results['camera.status'])
+    await expect(client.display.info()).resolves.toEqual(results['display.info'])
+    await expect(client.storage.get('k')).resolves.toBeNull()
+    await expect(client.speaker.setVolume(0.4)).resolves.toBe(0.4)
     expect(received[0]).toEqual({
       kind: 'hello',
       protocol: 'capability',
@@ -150,9 +185,18 @@ describe('CapabilityClient', () => {
 
   it('rejects with CapabilityError when the host denies', async () => {
     const [ui, host] = memoryPair()
-    fakeHost(host, 'mic')
+    fakeHost(host, { denied: 'mic' })
     const client = await CapabilityClient.connect(ui, 'clock')
-    await expect(client.mic.request()).rejects.toBeInstanceOf(CapabilityError)
+    await expect(client.mic.request()).rejects.toMatchObject({ code: 'denied' })
+  })
+
+  it('rejects an answer that echoes another operation than the request', async () => {
+    const [ui, host] = memoryPair()
+    fakeHost(host, { answer: (key) => (key === 'display.info' ? 'display.keepAwake' : key) })
+    const client = await CapabilityClient.connect(ui, 'home')
+    const error = await client.display.info().catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(CapabilityError)
+    expect(error).toMatchObject({ code: 'internal' })
   })
 
   it('delivers relayed remote input to onControl', async () => {

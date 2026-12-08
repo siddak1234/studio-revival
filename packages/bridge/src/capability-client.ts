@@ -4,12 +4,8 @@ import type {
   CapabilityHello,
   CapabilityMessage,
   CapabilityRequest,
-  DisplayInfo,
+  CapabilitySuccess,
   Input,
-  KeepAwake,
-  PermissionStatus,
-  StorageValue,
-  Volume,
 } from './generated/glass.ts'
 import type { Transport } from './transport.ts'
 
@@ -17,6 +13,12 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 
 /** A Capability API request without its envelope (kind, id, app), which the client adds. */
 export type CapabilityCall = DistributiveOmit<CapabilityRequest, 'kind' | 'id' | 'app'>
+
+/** The result the contract pairs with one call, e.g. DisplayInfo for display.info. */
+export type CapabilityResult<C extends CapabilityCall> = Extract<
+  CapabilitySuccess,
+  { capability: C['capability']; op: C['op'] }
+>['result']
 
 export type CapabilityErrorCode = CapabilityFailure['error']['code']
 
@@ -36,14 +38,16 @@ export type CapabilityEventData<T extends CapabilityTopic> = Extract<
 >['data']
 
 interface Pending {
+  capability: string
+  op: string
   resolve: (result: unknown) => void
   reject: (error: Error) => void
 }
 
 /**
  * The web UI's only way to reach device features (CLAUDE.md: the UI never calls Android).
- * Each request carries the calling app's id; the host refuses capabilities the app's manifest
- * does not list.
+ * One client speaks for one app: its hello names the app, every request carries the app's id,
+ * and the host refuses capabilities the app's manifest does not list.
  */
 export class CapabilityClient {
   readonly app: string
@@ -76,37 +80,42 @@ export class CapabilityClient {
     })
   }
 
-  /** Sends one request; resolves with its result or rejects with a CapabilityError. */
-  call(call: CapabilityCall): Promise<unknown> {
+  /**
+   * Sends one request; resolves with its result or rejects with a CapabilityError. An answer
+   * that echoes another capability or op than the request's is rejected as `internal`.
+   */
+  call<C extends CapabilityCall>(call: C): Promise<CapabilityResult<C>> {
     const id = String(this.#nextId++)
     const request = { ...call, kind: 'request', id, app: this.app } as CapabilityRequest
     return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject })
+      this.#pending.set(id, {
+        capability: call.capability,
+        op: call.op,
+        resolve: resolve as (result: unknown) => void,
+        reject,
+      })
       this.#transport.send(request)
     })
   }
 
   readonly camera = {
-    status: () => this.call({ capability: 'camera', op: 'status' }) as Promise<PermissionStatus>,
-    request: () => this.call({ capability: 'camera', op: 'request' }) as Promise<PermissionStatus>,
+    status: () => this.call({ capability: 'camera', op: 'status' }),
+    request: () => this.call({ capability: 'camera', op: 'request' }),
   }
 
   readonly mic = {
-    status: () => this.call({ capability: 'mic', op: 'status' }) as Promise<PermissionStatus>,
-    request: () => this.call({ capability: 'mic', op: 'request' }) as Promise<PermissionStatus>,
+    status: () => this.call({ capability: 'mic', op: 'status' }),
+    request: () => this.call({ capability: 'mic', op: 'request' }),
   }
 
   readonly display = {
-    info: () => this.call({ capability: 'display', op: 'info' }) as Promise<DisplayInfo>,
-    keepAwake: (on: boolean) =>
-      this.call({ capability: 'display', op: 'keepAwake', args: { on } }) as Promise<KeepAwake>,
+    info: () => this.call({ capability: 'display', op: 'info' }),
+    keepAwake: (on: boolean) => this.call({ capability: 'display', op: 'keepAwake', args: { on } }),
   }
 
   readonly storage = {
-    get: async (key: string): Promise<string | null> => {
-      const result = await this.call({ capability: 'storage', op: 'get', args: { key } })
-      return (result as StorageValue).value
-    },
+    get: async (key: string): Promise<string | null> =>
+      (await this.call({ capability: 'storage', op: 'get', args: { key } })).value,
     set: async (key: string, value: string): Promise<void> => {
       await this.call({ capability: 'storage', op: 'set', args: { key, value } })
     },
@@ -116,14 +125,10 @@ export class CapabilityClient {
   }
 
   readonly speaker = {
-    getVolume: async (): Promise<number> => {
-      const result = await this.call({ capability: 'speaker', op: 'getVolume' })
-      return (result as Volume).level
-    },
-    setVolume: async (level: number): Promise<number> => {
-      const result = await this.call({ capability: 'speaker', op: 'setVolume', args: { level } })
-      return (result as Volume).level
-    },
+    getVolume: async (): Promise<number> =>
+      (await this.call({ capability: 'speaker', op: 'getVolume' })).level,
+    setVolume: async (level: number): Promise<number> =>
+      (await this.call({ capability: 'speaker', op: 'setVolume', args: { level } })).level,
   }
 
   /** Subscribes to host events on one topic; returns an unsubscribe function. */
@@ -159,8 +164,18 @@ export class CapabilityClient {
       const pending = this.#pending.get(message.id)
       if (!pending) return
       this.#pending.delete(message.id)
-      if (message.ok) pending.resolve(message.result)
-      else pending.reject(new CapabilityError(message.error.code, message.error.message))
+      if (!message.ok) {
+        pending.reject(new CapabilityError(message.error.code, message.error.message))
+      } else if (message.capability !== pending.capability || message.op !== pending.op) {
+        pending.reject(
+          new CapabilityError(
+            'internal',
+            `the host answered ${pending.capability}.${pending.op} with ${message.capability}.${message.op}`,
+          ),
+        )
+      } else {
+        pending.resolve(message.result)
+      }
       return
     }
     if (message.kind === 'event') {

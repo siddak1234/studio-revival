@@ -40,6 +40,13 @@ function attach(host: MockHost, side: 'ui' | 'remote'): Transport {
   return client
 }
 
+/** Everything a transport receives from now on. */
+function inbox(transport: Transport) {
+  const messages: unknown[] = []
+  transport.onMessage((message) => messages.push(message))
+  return messages
+}
+
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 const newHost = (list: readonly AppManifest[] = manifests) =>
   createMockHost({ manifests: () => list, pairingToken: DEV_PAIRING_TOKEN })
@@ -75,8 +82,7 @@ describe('mock Capability API', () => {
     const host = newHost()
     const transport = attach(host, 'ui')
     await CapabilityClient.connect(transport, 'weather')
-    const replies: unknown[] = []
-    transport.onMessage((message) => replies.push(message))
+    const replies = inbox(transport)
     transport.send({
       kind: 'request',
       id: '9',
@@ -91,12 +97,25 @@ describe('mock Capability API', () => {
     ])
   })
 
+  it('closes a socket that says hello a second time, as another app', async () => {
+    const host = newHost()
+    const transport = attach(host, 'ui')
+    await CapabilityClient.connect(transport, 'calendar')
+    const replies = inbox(transport)
+    transport.send({ kind: 'hello', protocol: 'capability', version: 1, app: 'clock' })
+    await tick()
+    transport.send({ kind: 'request', id: '5', app: 'clock', capability: 'camera', op: 'status' })
+    const clock = await CapabilityClient.connect(attach(host, 'ui'), 'clock')
+    await clock.speaker.setVolume(0.7)
+    await tick()
+    expect(replies).toEqual([])
+  })
+
   it('answers a malformed request with invalid', async () => {
     const host = newHost()
     const transport = attach(host, 'ui')
     await CapabilityClient.connect(transport, 'clock')
-    const replies: unknown[] = []
-    transport.onMessage((message) => replies.push(message))
+    const replies = inbox(transport)
     transport.send({
       kind: 'request',
       id: '7',
@@ -111,27 +130,36 @@ describe('mock Capability API', () => {
     ])
   })
 
-  it('sends speaker and camera changes to every UI as events', async () => {
+  it('sends a capability event only to apps whose manifest lists that capability', async () => {
     const host = newHost()
-    const clock = await CapabilityClient.connect(attach(host, 'ui'), 'clock')
-    const other = await CapabilityClient.connect(attach(host, 'ui'), 'calendar')
-    const levels: number[] = []
-    const camera: unknown[] = []
-    other.on('speaker', (data) => levels.push(data.level))
-    other.on('camera', (data) => camera.push(data))
+    const clockTransport = attach(host, 'ui')
+    const clock = await CapabilityClient.connect(clockTransport, 'clock')
+    const calendarTransport = attach(host, 'ui')
+    await CapabilityClient.connect(calendarTransport, 'calendar')
+    const weatherTransport = attach(host, 'ui')
+    await CapabilityClient.connect(weatherTransport, 'weather')
+    const toClock = inbox(clockTransport)
+    const toCalendar = inbox(calendarTransport)
+    const toWeather = inbox(weatherTransport)
     await expect(clock.speaker.setVolume(0.3)).resolves.toBe(0.3)
     await expect(clock.camera.request()).resolves.toEqual({
       available: true,
       permission: 'granted',
     })
     await tick()
-    expect(levels).toEqual([0.3])
-    expect(camera).toEqual([{ available: true, permission: 'granted' }])
+    const events = (messages: unknown[]) =>
+      messages.filter((m) => (m as { kind: string }).kind === 'event')
+    expect(events(toClock)).toEqual([
+      { kind: 'event', topic: 'speaker', data: { level: 0.3 } },
+      { kind: 'event', topic: 'camera', data: { available: true, permission: 'granted' } },
+    ])
+    expect(toCalendar).toEqual([])
+    expect(toWeather).toEqual([])
   })
 })
 
 describe('mock Control protocol', () => {
-  it('pairs with the dev token and relays input to every UI', async () => {
+  it('pairs with the dev token and relays input to every UI, whatever its manifest', async () => {
     const host = newHost()
     const ui = await CapabilityClient.connect(attach(host, 'ui'), 'calendar')
     const inputs: Input[] = []
@@ -150,8 +178,7 @@ describe('mock Control protocol', () => {
       ControlDeniedError,
     )
     const transport = attach(host, 'remote')
-    const replies: unknown[] = []
-    transport.onMessage((message) => replies.push(message))
+    const replies = inbox(transport)
     transport.send({ kind: 'input', input: { action: 'select' } })
     transport.send({
       kind: 'hello',

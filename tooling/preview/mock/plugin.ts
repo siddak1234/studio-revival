@@ -10,7 +10,7 @@ const appsDir = fileURLToPath(new URL('../../../apps', import.meta.url))
 
 /**
  * Serves the mock host on the preview's dev server: the Capability API at /ui, the Control
- * protocol at /remote (the paths glass-host serves, decision 3) and the mock services at /api/.
+ * protocol at /remote (the paths glass-host serves, decision 12) and the mock services at /api/.
  */
 export function mockHost(): Plugin {
   return {

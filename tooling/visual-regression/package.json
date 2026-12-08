@@ -3,9 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Visual regression at 1080x1920 (plan p. 21) in a Gecko 143 build (decision 6).",
+  "description": "Visual regression at 1080x1920 (plan p. 21) in a Gecko 143 build (decision 19, docs/plan/README.md).",
   "scripts": {
-    "test": "playwright test",
+    "test:visual": "playwright test",
     "update": "playwright test --update-snapshots",
     "typecheck": "tsc --noEmit -p ."
   },

@@ -23,6 +23,6 @@ pnpm install
 pnpm dev               # then open http://localhost:5174
 ```
 
-The preview frames the home view at 1080x1920. The dev remote panel, or the arrow keys, Enter and Esc, stand in for the phone remote. `pnpm test` runs the unit and contract tests. `pnpm test:visual` needs Playwright's Firefox 143 beta once: `pnpm --filter @studio/visual-regression exec playwright install firefox-beta`.
+The preview frames the home view at 1080x1920. The dev remote panel, or the arrow keys, Enter and Esc, stand in for the phone remote. `pnpm test` runs the unit and contract tests. `pnpm test:visual` (the screenshot test) and `pnpm test:e2e` (runs `pnpm dev` and drives it) need Playwright's Firefox 143 beta once: `pnpm --filter @studio/visual-regression exec playwright install firefox-beta`.
 
 Research found facts that conflict with parts of the plan. They are listed as decisions for the owner in [docs/plan/README.md](docs/plan/README.md#decisions-for-the-owner); the plan and CLAUDE.md are unchanged until those are decided.

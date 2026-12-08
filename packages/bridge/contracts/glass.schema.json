@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "glass.schema.json",
   "title": "GlassContracts",
-  "description": "The two device contracts, served by glass-host's local WebSocket server (decision 3, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.",
+  "description": "The two device contracts, served by glass-host's local WebSocket server (decision 12, docs/plan/README.md). CapabilityMessage: web UI <-> host, at /ui on 127.0.0.1. ControlMessage: phone remote <-> host, at /remote on the LAN. This file is the single source of truth; TypeScript types are generated from it (pnpm gen), and glass-host's Kotlin types are generated from it in Phase 2.",
   "$defs": {
     "AppId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "RequestId": { "type": "string", "minLength": 1, "maxLength": 64 },
@@ -72,6 +72,7 @@
 
     "CapabilityHello": {
       "title": "CapabilityHello",
+      "description": "The first message on a socket. It names the one app that socket speaks for; the host closes a socket that says hello again.",
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "protocol", "version", "app"],
@@ -271,23 +272,173 @@
     },
     "CapabilitySuccess": {
       "title": "CapabilitySuccess",
+      "description": "A successful answer echoes the capability and op it answers, so each result's shape is checked against its operation.",
+      "oneOf": [
+        { "$ref": "#/$defs/CameraStatusResponse" },
+        { "$ref": "#/$defs/CameraRequestResponse" },
+        { "$ref": "#/$defs/MicStatusResponse" },
+        { "$ref": "#/$defs/MicRequestResponse" },
+        { "$ref": "#/$defs/DisplayInfoResponse" },
+        { "$ref": "#/$defs/DisplayKeepAwakeResponse" },
+        { "$ref": "#/$defs/StorageGetResponse" },
+        { "$ref": "#/$defs/StorageSetResponse" },
+        { "$ref": "#/$defs/StorageRemoveResponse" },
+        { "$ref": "#/$defs/SpeakerGetVolumeResponse" },
+        { "$ref": "#/$defs/SpeakerSetVolumeResponse" }
+      ]
+    },
+    "CameraStatusResponse": {
+      "title": "CameraStatusResponse",
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "id", "ok", "result"],
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
       "properties": {
         "kind": { "const": "response" },
         "id": { "$ref": "#/$defs/RequestId" },
         "ok": { "const": true },
-        "result": {
-          "anyOf": [
-            { "$ref": "#/$defs/PermissionStatus" },
-            { "$ref": "#/$defs/DisplayInfo" },
-            { "$ref": "#/$defs/KeepAwake" },
-            { "$ref": "#/$defs/StorageValue" },
-            { "$ref": "#/$defs/Volume" },
-            { "$ref": "#/$defs/Empty" }
-          ]
-        }
+        "capability": { "const": "camera" },
+        "op": { "const": "status" },
+        "result": { "$ref": "#/$defs/PermissionStatus" }
+      }
+    },
+    "CameraRequestResponse": {
+      "title": "CameraRequestResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "camera" },
+        "op": { "const": "request" },
+        "result": { "$ref": "#/$defs/PermissionStatus" }
+      }
+    },
+    "MicStatusResponse": {
+      "title": "MicStatusResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "mic" },
+        "op": { "const": "status" },
+        "result": { "$ref": "#/$defs/PermissionStatus" }
+      }
+    },
+    "MicRequestResponse": {
+      "title": "MicRequestResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "mic" },
+        "op": { "const": "request" },
+        "result": { "$ref": "#/$defs/PermissionStatus" }
+      }
+    },
+    "DisplayInfoResponse": {
+      "title": "DisplayInfoResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "display" },
+        "op": { "const": "info" },
+        "result": { "$ref": "#/$defs/DisplayInfo" }
+      }
+    },
+    "DisplayKeepAwakeResponse": {
+      "title": "DisplayKeepAwakeResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "display" },
+        "op": { "const": "keepAwake" },
+        "result": { "$ref": "#/$defs/KeepAwake" }
+      }
+    },
+    "StorageGetResponse": {
+      "title": "StorageGetResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "storage" },
+        "op": { "const": "get" },
+        "result": { "$ref": "#/$defs/StorageValue" }
+      }
+    },
+    "StorageSetResponse": {
+      "title": "StorageSetResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "storage" },
+        "op": { "const": "set" },
+        "result": { "$ref": "#/$defs/Empty" }
+      }
+    },
+    "StorageRemoveResponse": {
+      "title": "StorageRemoveResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "storage" },
+        "op": { "const": "remove" },
+        "result": { "$ref": "#/$defs/Empty" }
+      }
+    },
+    "SpeakerGetVolumeResponse": {
+      "title": "SpeakerGetVolumeResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "speaker" },
+        "op": { "const": "getVolume" },
+        "result": { "$ref": "#/$defs/Volume" }
+      }
+    },
+    "SpeakerSetVolumeResponse": {
+      "title": "SpeakerSetVolumeResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "speaker" },
+        "op": { "const": "setVolume" },
+        "result": { "$ref": "#/$defs/Volume" }
       }
     },
     "CapabilityFailure": {
@@ -305,7 +456,7 @@
           "required": ["code", "message"],
           "properties": {
             "code": {
-              "description": "denied: the app's manifest does not list this capability (the Capability API gates every access, plan p. 11).",
+              "description": "denied: the socket has not said hello, the request names another app than its hello, or that app's manifest does not list the capability (the Capability API gates every access, plan p. 11).",
               "enum": ["denied", "unsupported", "invalid", "unavailable", "internal"]
             },
             "message": { "type": "string" }
@@ -315,6 +466,7 @@
     },
     "CapabilityEvent": {
       "title": "CapabilityEvent",
+      "description": "Host to UI. An event about a capability goes only to sockets whose app's manifest lists that capability; control events go to every UI socket.",
       "oneOf": [
         { "$ref": "#/$defs/ControlEvent" },
         { "$ref": "#/$defs/CameraEvent" },

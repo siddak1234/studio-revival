@@ -44,13 +44,29 @@ describe('remote navigation', () => {
     expect(end.focus).toBe(3)
   })
 
-  it('keeps the column index between rows, so down then up comes back', () => {
+  it('keeps the column index between rows, so a move and its reverse come back', () => {
     const down = run([{ action: 'right' }, { action: 'right' }, { action: 'down' }])
     expect(down.focus).toBe(gridRows[1]?.[1])
     expect(run([{ action: 'up' }], down).focus).toBe(1)
-    const lastOfMiddle = { focus: gridRows[1]?.[4] ?? null, open: null }
-    expect(run([{ action: 'up' }], lastOfMiddle).focus).toBe(gridRows[0]?.[3])
     expect(run([{ action: 'up' }], { focus: 0, open: null }).focus).toBe(0)
+    for (const index of boardIcons.keys()) {
+      if (index === at('Podcasts')) continue
+      for (const [there, back] of [
+        ['down', 'up'],
+        ['up', 'down'],
+      ] as const) {
+        const moved = run([{ action: there }], { focus: index, open: null })
+        if (moved.focus === index) continue
+        expect(run([{ action: back }], moved).focus, boardIcons[index]?.label).toBe(index)
+      }
+    }
+  })
+
+  it("clamps the middle row's fifth icon, Podcasts, to the last column of the outer rows", () => {
+    const podcasts = { focus: at('Podcasts'), open: null }
+    expect(run([{ action: 'up' }], podcasts).focus).toBe(at('Widgets'))
+    expect(run([{ action: 'down' }], podcasts).focus).toBe(at('Tools'))
+    expect(run([{ action: 'down' }, { action: 'up' }], podcasts).focus).toBe(at('Mindful'))
   })
 
   it('opens the focused app on select and closes it on back or home', () => {

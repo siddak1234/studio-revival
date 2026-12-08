@@ -28,38 +28,40 @@
 
 ## What Phase 0 built
 
-Built on 2026-12-07, after the owner decided items 10, 12, 14 and 19 (engine) in [Decisions for the owner](README.md#decisions-for-the-owner).
+Built on 2026-12-07 and revised on 2026-12-08 after the fresh-eyes review, on the owner's decisions 10, 12, 14 and 19 (the engine only) in [Decisions for the owner](README.md#decisions-for-the-owner).
 
 | Work item | Where |
 |---|---|
 | 1. Monorepo | pnpm 12.26.0 workspace (`package.json`, `pnpm-workspace.yaml`); `packages/config` holds the shared tsconfig (`tsconfig.base.json`, strict), Biome lint and format (`biome.base.json`) and the app registry |
 | 3. Toolchains | Pinned: Node 24.13.0 (`.node-version`), pnpm 12.26.0 (`packageManager`), TypeScript 7.0.2, React 19.3.1, Vite 8.4.1, Vitest 5.1.2, Biome 2.6.10, Playwright 1.56.1. Not installed yet, with the phase that first needs them: Kotlin, Gradle, JDK 17 and the Android SDK (Phase 2); Python and FastAPI, Docker (when a service is built); Rust and wasm-pack (only after a profile, [FUP3-47](../research/findings.md#fup3-47)) |
-| 4. Design system | `packages/ui`: tokens, components (Screen, AppIcon, Rail, PageDots, AppPlaceholder) and the 13 board icons, all measured from the Home view board; static Inter 500, 600 and 700 |
-| 5. Contracts | Capability API and Control protocol: `packages/bridge/contracts/glass.schema.json`, generated types and typed clients. Service specs: `services/catalog`, `services/tryon` and `services/weather-proxy`, each `openapi.yaml`. The vision interface's types: `packages/vision` |
-| 6. Mocks | `tooling/preview/mock`: a mock host that serves both contracts as glass-host will, gated by each app's manifest, and mock services at `/api/<service>/` |
+| 4. Design system | `packages/ui`: tokens, the Screen, AppIcon, Rail and PageDots components and the 13 board icons, measured from the Home view board; AppPlaceholder, which no board draws, takes the Closet board's title and body text styles. Static Inter 500, 600 and 700 |
+| 5. Contracts | Capability API and Control protocol: `packages/bridge/contracts/glass.schema.json`, with generated types and typed clients. Each success response names the capability and operation it answers, so its result's shape is checked. Service specs: `services/catalog`, `services/tryon` and `services/weather-proxy`, each `openapi.yaml` |
+| 6. Mocks | `tooling/preview/mock`: a mock host that serves both contracts as glass-host will. Each UI socket speaks for one app, whose manifest gates both its requests and the capability events it receives; remote input goes to every UI socket. Mock services at `/api/<service>/` |
 | 7. `pnpm dev` | Starts the home view (port 5173) and the preview harness (port 5174), which frames it at 1080x1920 with a dev remote panel |
-| Tests | `pnpm test` (unit and contract tests); `pnpm test:visual` (the home view at 1080x1920 against its baseline) |
+| Tests | `pnpm test`: unit and contract tests (Vitest). `pnpm test:visual`: the home view at 1080x1920 against its baseline. `pnpm test:e2e`: runs `pnpm dev` and drives the shell through the dev remote. The last two run in Playwright's Firefox 143 beta |
 
 **Choices made while building, inside the plan and the decisions above.** Each can be changed before Phase 3:
 
 - **Least capability.** An app's manifest lists only the capabilities it uses. The placeholder apps and the shell use none yet, so none is listed; whether the shell keeps the display awake is not decided.
 - **Icons open apps by exact label.** Clock, Weather, Calendar and Closet open their apps. Gallery opens nothing, because which app it is waits for the first-page lineup (p. 2).
-- **Focus.** The board at rest shows no focused icon (focus is its hover state), so the shell shows none until the first arrow. Up and down keep the column index between rows, so down then up returns to the same icon. Select opens an app; Back and Home close it. Play or pause, Voice and volume do nothing yet.
+- **Focus.** The board at rest shows no focused icon (focus is its hover state), so the shell shows none until the first arrow. Up and down keep the column index, clamped to the row they move to; a move and its reverse come back to the same icon, except from Podcasts, the middle row's fifth icon. Select opens an app; Back and Home close it. Play or pause, Voice and volume do nothing yet.
+- **One app per socket.** The plan says the Capability API "gates every access" (p. 11), not how a socket is tied to an app. Here a socket's hello names its app, and the host closes a socket that says hello again.
 - **No host-to-remote state message.** The remote board shows only "Connected", which the handshake already gives.
 - **No order spec.** The store and the checkout handoff are undecided ([decision 21](README.md#decisions-for-the-owner)), so the order webhook's contract waits for them.
 - **weather-proxy keeps NWS's field names.** It "caches + normalizes NWS" (p. 7), so its response is NWS's forecast periods, cut to the fields listed in its spec. The mock's data was recorded from api.weather.gov for NWS's own example point.
 - **Build target.** Vite 8's default (Firefox 114 and later) until decision 1 picks the glass's engine ([WEB-27](../research/findings.md#web-27)).
-- **Visual baselines** are our own render in Playwright's Firefox 143 beta on macOS (decision 19). They catch regressions on the Mac; they are not the boards.
+- **The vision interface is a draft.** The plan puts a "pose + segmentation wrapper (TS over WASM)" in `packages/vision` (p. 7) and makes "the `vision` interface" a typed boundary (p. 9), but does not say whether Phase 0 freezes it (see below). `packages/vision` holds draft types: landmarks, poses, a segmentation mask and a provider. They are not frozen with the other contracts, and nothing uses them yet.
+- **Visual baselines** are our own render in Playwright's Firefox 143 beta on macOS (decision 19). They catch regressions on the Mac. The plan's first baselines are the design boards (p. 21), which waits for the boards' export: [decision 7](README.md#decisions-for-the-owner) is open.
+- **`pnpm test:e2e`** is a command CLAUDE.md does not list. It turns the gate's third clause into a test that anyone can rerun.
 
 ## Gate evidence
 
-"contracts frozen, mocks in place, pnpm dev runs the shell on the Mac" (p. 21), checked on 2026-12-07:
+"contracts frozen, mocks in place, pnpm dev runs the shell on the Mac" (p. 21), checked on 2026-12-08:
 
-- **Contracts frozen:** `glass.schema.json` (version 1) and the three `openapi.yaml` files are in this commit. Contract tests: `packages/bridge` (31 tests: the schema accepts and rejects messages; the clients against a host), `tooling/preview` (14 tests: the mock host against the schema and the clients; each mock service against its spec).
+- **Contracts frozen:** `glass.schema.json` (version 1) and the three `openapi.yaml` files. Contract tests: `packages/bridge` (45 tests: the schema accepts and rejects messages, including results that do not match their operation; the clients against a host), `tooling/preview` (15 tests: the mock host against the schema, the clients and the app manifests; each mock service against its spec).
 - **Mocks in place:** `tooling/preview/mock`, tested as above.
-- **`pnpm dev` runs the shell:** `pnpm dev`, then Playwright drove http://localhost:5174. The iframe measured 1080x1920. The dev remote connected. Right, Down and Enter focused and opened Clock. Esc returned to the home view. C opened Closet. The mock catalog and weather-proxy answered 200. There were no errors.
-- **All checks:** `pnpm lint`, `pnpm typecheck` (12 packages), `pnpm test` (61 tests), `pnpm build` and `pnpm test:visual` pass.
-
+- **`pnpm dev` runs the shell:** `pnpm test:e2e` starts `pnpm dev`, opens http://localhost:5174 in Firefox 143 beta and checks that: the dev remote connects; the home view's frame is 1080x1920; the arrows move the focus, Enter opens Clock and Esc returns; C opens Closet and the panel's Home button returns; the mock catalog and weather-proxy answer 200; and the page logs no errors. Result: `1 passed`.
+- **All checks:** `pnpm lint`, `pnpm typecheck` (12 packages), `pnpm test` (81 tests), `pnpm build`, `pnpm test:visual` and `pnpm test:e2e` pass.
 
 ## Research that bears on this section
 

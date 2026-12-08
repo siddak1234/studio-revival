@@ -165,8 +165,8 @@ export function PageDots({ pages, current }: { pages: number; current: number })
 }
 
 /**
- * Stands in for an app until the phase that builds it. No board draws this screen, so it uses
- * only the board's font and colours and states what it is.
+ * Stands in for an app until the phase that builds it. No board draws this screen; its title and
+ * line of text take the Closet board's title (48 px, weight 700) and body text (28 px, 75% white).
  */
 export function AppPlaceholder({ title, phase }: { title: string; phase: string }) {
   return (
