@@ -47,8 +47,40 @@ test('pnpm dev runs the shell, driven by the dev remote through the mock host', 
   await expect(home).toBeVisible()
   await expect(focused).toHaveAttribute('data-icon', 'Clock')
 
+  // Open Closet: the shell passes it the arrows and Select, and keeps Back and Home.
   await page.keyboard.press('c')
-  await expect(glass.getByRole('main', { name: 'Closet' })).toBeVisible()
+  const closet = glass.getByRole('main', { name: 'Closet' })
+  await expect(closet).toBeVisible()
+  const closetFocus = closet.locator('button[style*="outline"]')
+  // Closet takes input once its code has loaded: press until its focus shows, then move to the
+  // first category, so the presses that landed early do not matter.
+  await expect(async () => {
+    await page.keyboard.press('ArrowRight')
+    await expect(closetFocus).toHaveCount(1, { timeout: 300 })
+  }).toPass({ timeout: 15_000 })
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft')
+  await expect(closetFocus).toHaveText('Dresses')
+  // The board's focus style: outline:4px solid #fff;outline-offset:5px.
+  await expect(closetFocus).toHaveCSS('outline-style', 'solid')
+  await expect(closetFocus).toHaveCSS('outline-width', '4px')
+  await expect(closetFocus).toHaveCSS('outline-color', 'rgb(255, 255, 255)')
+  await expect(closetFocus).toHaveCSS('outline-offset', '5px')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await expect(closet.getByText('Trying on: Crew Tee in Black')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await expect(closetFocus).toHaveAttribute('aria-label', 'Navy')
+  await page.keyboard.press('Enter')
+  await expect(closet.getByText('Trying on: Crew Tee in Navy')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(home).toBeVisible()
+  // The arrows went to Closet, so the home view's focus is where it was.
+  await expect(focused).toHaveAttribute('data-icon', 'Clock')
+  // Closet opens at rest each time.
+  await page.keyboard.press('c')
+  await expect(closet.getByText('Trying on: Wrap Dress in Black')).toBeVisible()
+  await expect(closetFocus).toHaveCount(0)
   await page.getByRole('button', { name: 'Home', exact: true }).click()
   await expect(home).toBeVisible()
 

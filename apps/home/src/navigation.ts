@@ -17,6 +17,30 @@ export interface HomeState {
 export const initialState: HomeState = { focus: null, open: null }
 
 /**
+ * The state the shell starts in: the home view at rest, or the app `open` names if one has that id.
+ * main.tsx takes `open` from the page's `?open=`, which is how the Closet visual test opens Closet.
+ */
+export function startState(open: string | null, appIds: ReadonlySet<string>): HomeState {
+  return open !== null && appIds.has(open) ? { ...initialState, open } : initialState
+}
+
+/** The inputs the shell keeps while an app is open: Back and Home close it, Open Closet opens Closet. */
+const shellInputs: ReadonlySet<Input['action']> = new Set(['back', 'home', 'openApp'])
+
+/**
+ * Whether `input` goes to the open app (AppProps.onInput in @studio/bridge) rather than to the
+ * shell's `step`: every input but those the shell keeps, while an app is open.
+ */
+export function forApp(state: HomeState, input: Input): boolean {
+  return state.open !== null && !shellInputs.has(input.action)
+}
+
+/** Closes `app` if it is the open app: the shell does this when the app fails (AppBoundary). */
+export function closeApp(state: HomeState, app: string): HomeState {
+  return state.open === app ? { ...state, open: null } : state
+}
+
+/**
  * The app each board icon opens: an app whose manifest label equals the icon's label. Icons with no
  * such app open nothing. Which app "Gallery" is waits for the first-page lineup, a pick the plan
  * leaves open (p. 2).
@@ -32,8 +56,9 @@ export function iconAppIds(apps: ReadonlyArray<{ manifest: { id: string; label: 
  * the focus within the board's rows; up and down keep the column index, clamped to the row they
  * move to. A vertical move and its reverse therefore come back to the same icon, except from the
  * middle row's fifth icon, whose column the outer rows lack. Select opens the focused icon's app;
- * Back and Home close it. Open Closet, the remote board's one app button, opens Closet. Play or
- * pause, Voice and volume wait for the phases that define them.
+ * Back and Home close it. Open Closet, the remote board's one app button, opens Closet. While an
+ * app is open, the inputs `forApp` gives it leave this state as it is. Play or pause, Voice and
+ * volume wait for the phases that define them.
  */
 export function step(
   state: HomeState,

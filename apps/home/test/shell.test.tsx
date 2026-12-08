@@ -1,8 +1,19 @@
-import type { Input } from '@studio/bridge'
+import type { AppProps, Input } from '@studio/bridge'
 import { boardIcons } from '@studio/ui'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { prerender } from 'react-dom/static'
 import { describe, expect, it } from 'vitest'
-import { gridRows, type HomeState, iconAppIds, initialState, step } from '../src/navigation.ts'
+import { AppBoundary } from '../src/AppBoundary.tsx'
+import {
+  closeApp,
+  forApp,
+  gridRows,
+  type HomeState,
+  iconAppIds,
+  initialState,
+  startState,
+  step,
+} from '../src/navigation.ts'
 import Shell, { type ShellApp } from '../src/Shell.tsx'
 
 const placeholder = () => Promise.resolve({ default: () => null })
@@ -94,7 +105,7 @@ describe('remote navigation', () => {
     )
   })
 
-  it('does nothing yet on Play or pause, Voice and volume, at home or in an app', () => {
+  it('does nothing yet on Play or pause, Voice and volume at home', () => {
     const idle: Input[] = [
       { action: 'playPause' },
       { action: 'voice' },
@@ -102,11 +113,91 @@ describe('remote navigation', () => {
       { action: 'volumeDown' },
     ]
     const home = { focus: at('Clock'), open: null }
-    const inApp = { focus: at('Clock'), open: 'clock' }
-    for (const input of idle) {
-      expect(run([input], home), input.action).toEqual(home)
-      expect(run([input], inApp), input.action).toEqual(inApp)
+    for (const input of idle) expect(run([input], home), input.action).toEqual(home)
+  })
+})
+
+/** One input of each kind the contract has (glass.schema.json, Input). */
+const everyInput: Input[] = [
+  { action: 'up' },
+  { action: 'down' },
+  { action: 'left' },
+  { action: 'right' },
+  { action: 'select' },
+  { action: 'back' },
+  { action: 'home' },
+  { action: 'playPause' },
+  { action: 'voice' },
+  { action: 'volumeUp' },
+  { action: 'volumeDown' },
+  { action: 'openApp', app: 'closet' },
+]
+
+describe('input while an app is open', () => {
+  const inApp = { focus: at('Clock'), open: 'clock' }
+
+  it('goes to the app, all but Back and Home, which close it, and Open Closet, which opens Closet', () => {
+    const toApp = everyInput.filter((input) => forApp(inApp, input)).map((input) => input.action)
+    expect(toApp).toEqual([
+      'up',
+      'down',
+      'left',
+      'right',
+      'select',
+      'playPause',
+      'voice',
+      'volumeUp',
+      'volumeDown',
+    ])
+  })
+
+  it("leaves the shell's state as it is for each input the app takes", () => {
+    for (const input of everyInput.filter((input) => forApp(inApp, input))) {
+      expect(run([input], inApp), input.action).toBe(inApp)
     }
+  })
+
+  it('goes to the shell, all of it, while no app is open', () => {
+    for (const input of everyInput) expect(forApp(initialState, input), input.action).toBe(false)
+  })
+
+  it('switches to Closet on Open Closet, from another app', () => {
+    expect(run([{ action: 'openApp', app: 'closet' }], inApp)).toEqual({ ...inApp, open: 'closet' })
+  })
+})
+
+describe('the app open at start (?open=)', () => {
+  it('is the app with that id, with no focus on the home view behind it', () => {
+    expect(startState('closet', appIds)).toEqual({ focus: null, open: 'closet' })
+  })
+
+  it('is none for no id, or an id no app has', () => {
+    expect(startState(null, appIds)).toBe(initialState)
+    expect(startState('gallery', appIds)).toBe(initialState)
+  })
+})
+
+describe('an app that fails', () => {
+  it('is closed, back to the home view with its focus as it was', () => {
+    expect(closeApp({ focus: at('Clock'), open: 'clock' }, 'clock')).toEqual({
+      focus: at('Clock'),
+      open: null,
+    })
+  })
+
+  it('closes nothing if another app is open by then', () => {
+    const closet = { focus: null, open: 'closet' }
+    expect(closeApp(closet, 'clock')).toBe(closet)
+  })
+
+  it('makes AppBoundary draw nothing in its place, and tell the shell', () => {
+    let told = 0
+    const boundary = new AppBoundary({ children: 'the app', onError: () => told++ })
+    expect(boundary.render()).toBe('the app')
+    boundary.state = AppBoundary.getDerivedStateFromError()
+    expect(boundary.render()).toBeNull()
+    boundary.componentDidCatch()
+    expect(told).toBe(1)
   })
 })
 
@@ -117,5 +208,28 @@ describe('Shell', () => {
     expect(html).not.toContain('data-focused="true"')
     expect(html).toContain('aria-label="Apps" aria-current="page"')
     expect(html).toContain('aria-label="Page 1 of 2"')
+  })
+
+  it('opens the app named at start in a Screen with its label, and gives it AppProps', async () => {
+    const received: AppProps[] = []
+    const app = (props: AppProps) => {
+      received.push(props)
+      return <p>{typeof props.onInput}</p>
+    }
+    const withApp = apps.map((entry) =>
+      entry.manifest.id === 'closet' ? { ...entry, load: async () => ({ default: app }) } : entry,
+    )
+    const { prelude } = await prerender(<Shell apps={withApp} initialApp="closet" />)
+    const html = await new Response(prelude).text()
+    // <!--$--> and <!--/$--> are React's marks around the Suspense boundary the app loads in.
+    expect(html).toMatch(
+      /^<main aria-label="Closet" style="[^"]*"><!--\$--><p>function<\/p><!--\/\$--><\/main>$/,
+    )
+    expect(Object.keys(received[0] ?? {})).toEqual(['onInput'])
+  })
+
+  it('shows the home view for an id no app has', () => {
+    const html = renderToStaticMarkup(<Shell apps={apps} initialApp="gallery" />)
+    expect(html).toContain('aria-label="Home view"')
   })
 })

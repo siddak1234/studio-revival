@@ -1,3 +1,4 @@
+export type { AppProps } from './app-props.ts'
 export type {
   CapabilityCall,
   CapabilityErrorCode,

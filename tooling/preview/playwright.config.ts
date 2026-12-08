@@ -12,6 +12,9 @@ export default defineConfig({
   testDir: 'e2e',
   testMatch: '*.e2e.ts',
   forbidOnly: true,
+  // One test at a time: every page joins the one mock host, which sends the remote's input to each
+  // UI socket, so two tests at once would drive each other's glass.
+  workers: 1,
   reporter: 'list',
   use: {
     baseURL: `http://localhost:${devPorts.preview}`,

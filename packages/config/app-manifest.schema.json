@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://studio-revival.local/app-manifest.schema.json",
   "title": "AppManifest",
-  "description": "Each folder in apps/ carries one app.manifest.json, and each app other than the shell has a src/index.tsx that default-exports its root component. The home view's registry is generated from these at build time, so adding an app touches no other app; pnpm records the new folder in the root lockfile (decision 14, docs/plan/README.md).",
+  "description": "Each folder in apps/ carries one app.manifest.json, and each app other than the shell has a src/index.tsx that default-exports its root component, which takes AppProps from @studio/bridge (the input the shell passes it while it is open). The home view's registry is generated from these at build time, so adding an app touches no other app; pnpm records the new folder in the root lockfile (decision 14, docs/plan/README.md).",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "label", "capabilities"],
