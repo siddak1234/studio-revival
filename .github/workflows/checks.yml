@@ -70,8 +70,19 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-          # Gradle's downloads, cached between runs: Maven Central has answered CI with 429.
-          cache: gradle
+      # Gradle's downloads, kept between runs, as Maven Central has answered CI with 429. When a
+      # build file changes, the job's newest earlier entry is restored (restore-keys), so only what
+      # changed is downloaded; setup-java's own `cache: gradle` starts empty then. Each job keeps
+      # its own entry, holding what that job's Gradle run needs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ github.job }}-${{ hashFiles('device/glass-host/**/*.gradle.kts', 'device/glass-host/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-${{ github.job }}-
+            ${{ runner.os }}-gradle-
       - run: pnpm --filter @studio/preview exec playwright install --with-deps firefox-beta
       - run: pnpm test:e2e:glass-host
 
@@ -86,7 +97,18 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-          # Gradle's downloads, cached between runs: Maven Central has answered CI with 429.
-          cache: gradle
+      # Gradle's downloads, kept between runs, as Maven Central has answered CI with 429. When a
+      # build file changes, the job's newest earlier entry is restored (restore-keys), so only what
+      # changed is downloaded; setup-java's own `cache: gradle` starts empty then. Each job keeps
+      # its own entry, holding what that job's Gradle run needs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ github.job }}-${{ hashFiles('device/glass-host/**/*.gradle.kts', 'device/glass-host/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-${{ github.job }}-
+            ${{ runner.os }}-gradle-
       - run: ./gradlew test --no-daemon
         working-directory: device/glass-host
