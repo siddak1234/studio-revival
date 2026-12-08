@@ -1,4 +1,5 @@
 import type { Input } from '@studio/bridge'
+import { type Line, outline, parseStyle } from '@studio/ui/testing'
 import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -7,61 +8,6 @@ import Remote from '../src/Remote.tsx'
 import { isInput } from './contract.ts'
 
 const noop = () => undefined
-
-/** An inline style as a map, so two styles compare whatever their order. */
-function parseStyle(css: string): Record<string, string> {
-  const style: Record<string, string> = {}
-  for (const declaration of css.split(';')) {
-    const colon = declaration.indexOf(':')
-    if (colon > 0) style[declaration.slice(0, colon)] = declaration.slice(colon + 1)
-  }
-  return style
-}
-
-const unescapeHtml = (text: string) =>
-  text
-    .replaceAll('&#x27;', "'")
-    .replaceAll('&quot;', '"')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&amp;', '&')
-
-interface Line {
-  /** An element's tag and aria-label, or a text run, indented two spaces per level. */
-  outline: string
-  /** An element's inline style. */
-  style?: Record<string, string>
-}
-
-/** Static markup as an outline, one line per element or text run. SVG contents are left out. */
-function outline(html: string): Line[] {
-  const lines: Line[] = []
-  let depth = 0
-  let insideSvg = 0
-  for (const [, closing, tag, attributes = '', text] of html.matchAll(
-    /<\/(\w+)>|<(\w+)([^>]*)>|([^<]+)/g,
-  )) {
-    const indent = '  '.repeat(depth)
-    if (closing !== undefined) {
-      depth--
-      if (closing === 'svg') insideSvg--
-    } else if (tag !== undefined) {
-      if (insideSvg === 0) {
-        const label = /aria-label="([^"]*)"/.exec(attributes)?.[1]
-        const style = /style="([^"]*)"/.exec(attributes)?.[1]
-        lines.push({
-          outline: `${indent}${tag}${label === undefined ? '' : ` "${unescapeHtml(label)}"`}`,
-          ...(style === undefined ? {} : { style: parseStyle(unescapeHtml(style)) }),
-        })
-      }
-      if (tag === 'svg') insideSvg++
-      depth++
-    } else if (text !== undefined && insideSvg === 0) {
-      lines.push({ outline: `${indent}${unescapeHtml(text)}` })
-    }
-  }
-  return lines
-}
 
 /** The board's reset for every button: button{font-family:inherit;border:none;cursor:pointer;color:#fff;padding:0}. */
 const reset = 'font-family:inherit;border:none;cursor:pointer;color:#fff;padding:0;'

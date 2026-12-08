@@ -1,67 +1,12 @@
 import type { Input } from '@studio/bridge'
 import { textStyles } from '@studio/ui'
+import { type Line, outline, parseStyle, unescapeHtml } from '@studio/ui/testing'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { board as boardStyles } from '../src/board.ts'
 import { Closet } from '../src/Closet.tsx'
 import ClosetApp from '../src/index.tsx'
 import { type ClosetState, type Focus, initialState, type Row } from '../src/navigation.ts'
-
-/** An inline style as a map, so two styles compare whatever their order. */
-function parseStyle(css: string): Record<string, string> {
-  const style: Record<string, string> = {}
-  for (const declaration of css.split(';')) {
-    const colon = declaration.indexOf(':')
-    if (colon > 0) style[declaration.slice(0, colon).trim()] = declaration.slice(colon + 1).trim()
-  }
-  return style
-}
-
-const unescapeHtml = (text: string) =>
-  text
-    .replaceAll('&#x27;', "'")
-    .replaceAll('&quot;', '"')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&amp;', '&')
-
-interface Line {
-  /** An element's tag, role and aria-label, or a text run, indented two spaces per level. */
-  outline: string
-  /** An element's inline style. */
-  style?: Record<string, string>
-}
-
-/** Static markup as an outline, one line per element or text run. SVG contents are left out. */
-function outline(html: string): Line[] {
-  const lines: Line[] = []
-  let depth = 0
-  let insideSvg = 0
-  for (const [, closing, tag, attributes = '', text] of html.matchAll(
-    /<\/(\w+)>|<(\w+)([^>]*?)\/?>|([^<]+)/g,
-  )) {
-    const indent = '  '.repeat(depth)
-    if (closing !== undefined) {
-      depth--
-      if (closing === 'svg') insideSvg--
-    } else if (tag !== undefined) {
-      if (insideSvg === 0) {
-        const role = /role="([^"]*)"/.exec(attributes)?.[1]
-        const label = /aria-label="([^"]*)"/.exec(attributes)?.[1]
-        const style = /style="([^"]*)"/.exec(attributes)?.[1]
-        lines.push({
-          outline: `${indent}${tag}${role === undefined ? '' : `[${role}]`}${label === undefined ? '' : ` "${unescapeHtml(label)}"`}`,
-          ...(style === undefined ? {} : { style: parseStyle(unescapeHtml(style)) }),
-        })
-      }
-      if (tag === 'svg') insideSvg++
-      depth++
-    } else if (text !== undefined && insideSvg === 0) {
-      lines.push({ outline: `${indent}${unescapeHtml(text)}` })
-    }
-  }
-  return lines
-}
 
 /** Each run of text in static markup, with the font weight the nearest element around it sets, if any. */
 function textWeights(html: string): { text: string; weight: string | undefined }[] {
