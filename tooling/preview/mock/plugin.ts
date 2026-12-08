@@ -25,10 +25,13 @@ export function fromThisMac(request: IncomingMessage): boolean {
   )
 }
 
-/** The path a request names, or null when its target does not parse. */
+/**
+ * The path a request names, in origin form (/ui) or absolute form (http://host/ui), or null
+ * when its target does not parse as either (for example //).
+ */
 function pathOf(target: string | undefined): string | null {
   try {
-    return new URL(`http://localhost${target ?? '/'}`).pathname
+    return new URL(target ?? '/', 'http://localhost').pathname
   } catch {
     return null
   }
@@ -66,14 +69,15 @@ export function serveMockHost(
         return
       }
       sockets[path].handleUpgrade(request, socket, head, (ws) => {
+        // First, before anything here can throw: without this listener a bad frame (invalid
+        // UTF-8, over maxPayload, even one sent with the upgrade request) would crash the server.
+        // ws has already closed the socket with the matching code (1007, 1009) by then.
+        ws.on('error', (error) => log(`mock host: ${error.message}`))
         const connection: Connection = {
           send: (message) => ws.send(JSON.stringify(message)),
           close: () => ws.close(),
         }
         const session = path === '/ui' ? host.connectUi(connection) : host.connectRemote(connection)
-        // Without this listener a bad frame (invalid UTF-8, over maxPayload) would crash the
-        // server. ws has already closed the socket with the matching code (1007, 1009) by then.
-        ws.on('error', (error) => log(`mock host: ${error.message}`))
         ws.on('message', (data, isBinary) => {
           // The contract carries JSON in text frames only (glass.schema.json).
           if (isBinary) return ws.close(1003, 'text frames only')
@@ -87,7 +91,8 @@ export function serveMockHost(
             session.receive(message)
           } catch (error) {
             log(`mock host: ${messageOf(error)}`)
-            // A request is answered, as the contract answers requests; anything else ends the socket.
+            // A request is answered, as the contract answers requests; anything else ends the
+            // socket.
             const isRequest = (message as { kind?: unknown } | null)?.kind === 'request'
             const id = path === '/ui' && isRequest ? requestIdOf(message) : null
             if (id === null) return ws.close(1011, 'mock host error')

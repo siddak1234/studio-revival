@@ -19,11 +19,12 @@ export interface ConnectShellOptions {
 /**
  * Joins the host as the shell, and again whenever the connection ends (keepConnected). A refused
  * hello is logged as a refusal and not retried; a host that cannot be reached is logged once per
- * outage. Returns a function that stops it.
+ * outage. Returns a function that stops it: it closes the connection and draws the shell without
+ * a client.
  */
 export function connectShell(options: ConnectShellOptions): () => void {
   const { address, render, open = connectWebSocket } = options
-  return keepConnected({
+  const stop = keepConnected({
     connect: async () => CapabilityClient.connect(await open(address), 'home'),
     connected: render,
     disconnected: (error, report) => {
@@ -37,4 +38,8 @@ export function connectShell(options: ConnectShellOptions): () => void {
     isFinal: (error) => error instanceof CapabilityDeniedError,
     ...(options.retryMs === undefined ? {} : { retryMs: options.retryMs }),
   })
+  return () => {
+    stop()
+    render(null)
+  }
 }

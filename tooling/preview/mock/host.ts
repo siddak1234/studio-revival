@@ -33,7 +33,9 @@ const isControlHello = ajv.compile({ $ref: 'glass.schema.json#/$defs/ControlHell
 const MESSAGE_LIMIT = (schema as { $defs: { ErrorMessage: { maxLength: number } } }).$defs
   .ErrorMessage.maxLength
 
-/** Shortens a failure's message to the contract's limit, in characters as JSON Schema counts them. */
+/**
+ * Shortens a failure's message to the contract's limit, in characters as JSON Schema counts them.
+ */
 export function withinLimit(message: string): string {
   const characters = [...message]
   return characters.length <= MESSAGE_LIMIT
@@ -93,8 +95,9 @@ function capabilityRefusal(hello: RefusedHello) {
 }
 
 /**
- * Why a Control protocol hello that fails the schema is refused (glass.schema.json, ControlDenied):
- * bad-token only when the token is its one fault, so the same hello with a well-formed token passes.
+ * Why a Control protocol hello that fails the schema is refused (glass.schema.json,
+ * ControlDenied): bad-token only when the token is its one fault, so the same hello with a
+ * well-formed token passes.
  */
 function controlRefusal(hello: RefusedHello) {
   if (hello.protocol !== 'control') return 'invalid'
@@ -184,12 +187,17 @@ export function createMockHost(options: MockHostOptions) {
           ok: false,
           error: { code, message: withinLimit(message) },
         })
+      // Set once this session closes its socket: a ws socket still delivers frames that arrive
+      // while it closes, and none of them may act.
+      let ended = false
       const end = () => {
+        ended = true
         uis.delete(connection)
         connection.close()
       }
       return {
         receive(message) {
+          if (ended) return
           if (!isCapabilityMessage(message)) {
             const m = message as (RefusedHello & { kind?: unknown }) | null
             if (m?.kind === 'hello') {
@@ -240,15 +248,22 @@ export function createMockHost(options: MockHostOptions) {
     /** A phone remote connected at /remote. */
     connectRemote(connection: Connection): Session {
       let paired = false
+      // As on /ui: once this session closes its socket, frames still arriving do nothing.
+      let ended = false
+      const end = () => {
+        ended = true
+        connection.close()
+      }
       const refuse = (reason: ControlDeniedReason) => {
         connection.send({ kind: 'denied', reason })
-        connection.close()
+        end()
       }
       return {
         receive(message) {
           const isHello = (message as { kind?: unknown } | null)?.kind === 'hello'
           // After welcome the host sends the remote nothing: a second hello closes the socket.
-          if (paired && isHello) return connection.close()
+          if (ended) return
+          if (paired && isHello) return end()
           if (!isControlMessage(message)) {
             if (isHello) refuse(controlRefusal(message as RefusedHello))
             return

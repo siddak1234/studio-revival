@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http'
 import { type AddressInfo, createServer as createTcpServer, type Socket } from 'node:net'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type WebSocket, WebSocketServer } from 'ws'
 import { CapabilityClient } from '../src/capability-client.ts'
 import { connectWebSocket } from '../src/transport.ts'
@@ -90,5 +90,34 @@ describe('connectWebSocket when the host never answers the handshake', () => {
     )
     for (const socket of held) socket.destroy()
     await new Promise<void>((resolve) => silent.close(() => resolve()))
+  })
+
+  it('waits five seconds unless told otherwise', async () => {
+    const held: Socket[] = []
+    const silent = createTcpServer((socket) => held.push(socket))
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve))
+    const port = (silent.address() as AddressInfo).port
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let error: unknown
+      let settled = false
+      connectWebSocket(`ws://127.0.0.1:${port}/ui`).then(
+        () => {
+          settled = true
+        },
+        (reason: unknown) => {
+          settled = true
+          error = reason
+        },
+      )
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(String(error)).toContain('timed out connecting')
+    } finally {
+      vi.useRealTimers()
+      for (const socket of held) socket.destroy()
+      await new Promise<void>((resolve) => silent.close(() => resolve()))
+    }
   })
 })

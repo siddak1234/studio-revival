@@ -28,11 +28,11 @@ export interface LinkRemoteOptions {
  * Pairs the dev remote with the mock host, and again whenever the connection ends (keepConnected).
  * A refused hello shows "Refused" and its reason, is logged as a refusal and is not retried; a host
  * that cannot be reached shows "Not connected" and is logged once per outage. Returns a function
- * that stops it.
+ * that stops it: it closes the connection, drops the client and shows "Not connected".
  */
 export function linkRemote(options: LinkRemoteOptions): () => void {
   const { url, pairingToken, show, use, open = connectWebSocket } = options
-  return keepConnected({
+  const stop = keepConnected({
     connect: async () => ControlClient.connect(await open(url), pairingToken),
     connected: (client) => {
       use(client)
@@ -51,4 +51,9 @@ export function linkRemote(options: LinkRemoteOptions): () => void {
     isFinal: (error) => error instanceof ControlDeniedError,
     ...(options.retryMs === undefined ? {} : { retryMs: options.retryMs }),
   })
+  return () => {
+    stop()
+    use(null)
+    show({ text: 'Not connected', connected: false })
+  }
 }

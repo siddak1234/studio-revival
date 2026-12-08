@@ -21,7 +21,8 @@ export function connectWebSocket(url: string, timeoutMs = 5000): Promise<Transpo
     const messageListeners = new Set<(message: unknown) => void>()
     const closeListeners = new Set<() => void>()
     const timer = setTimeout(() => {
-      // Reject first: closing may report the close at once, which would reject as "could not connect".
+      // Reject first: closing may report the close at once, which would reject as
+      // "could not connect".
       reject(new Error(`timed out connecting to ${url}`))
       socket.close()
     }, timeoutMs)
@@ -78,24 +79,29 @@ export function connectWebSocket(url: string, timeoutMs = 5000): Promise<Transpo
 interface End {
   messages: Set<(message: unknown) => void>
   closes: Set<() => void>
+  /** Set when this end closes: it receives nothing more. */
+  closed: boolean
 }
 
 /**
- * Two transports wired to each other, for tests. Delivery is asynchronous and in order, like a
- * socket: the end that closes receives nothing more, and the other end receives what was already
- * sent to it before both ends report the close.
+ * Two transports wired to each other, for tests, each behaving like a browser's WebSocket.
+ * Delivery is asynchronous and in order: the end that closes receives nothing more, not even to a
+ * listener added later, and the other end receives what was already sent to it before both ends
+ * report the close. (A ws server socket still emits frames that arrive while it closes; hosts
+ * that run on ws must ignore them themselves.)
  */
 export function memoryPair(): [Transport, Transport] {
   let open = true
   const ends: [End, End] = [
-    { messages: new Set(), closes: new Set() },
-    { messages: new Set(), closes: new Set() },
+    { messages: new Set(), closes: new Set(), closed: false },
+    { messages: new Set(), closes: new Set(), closed: false },
   ]
   const make = (self: End, peer: End): Transport => ({
     send: (message) => {
       if (!open) return
       const copy: unknown = JSON.parse(JSON.stringify(message))
       queueMicrotask(() => {
+        if (peer.closed) return
         for (const listener of [...peer.messages]) listener(copy)
       })
     },
@@ -110,6 +116,7 @@ export function memoryPair(): [Transport, Transport] {
     close: () => {
       if (!open) return
       open = false
+      self.closed = true
       self.messages.clear()
       queueMicrotask(() => {
         for (const end of ends) {

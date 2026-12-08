@@ -74,9 +74,11 @@ async function render(req: IncomingMessage, res: ServerResponse) {
  */
 export function servicesMiddleware() {
   return (req: IncomingMessage, res: ServerResponse, next: Next) => {
+    // Origin form (/api/...) or absolute form (http://host/api/...); a target that parses as
+    // neither, such as //, goes to the next handler.
     let url: URL
     try {
-      url = new URL(`http://mock${req.url ?? '/'}`)
+      url = new URL(req.url ?? '/', 'http://mock')
     } catch {
       return next()
     }

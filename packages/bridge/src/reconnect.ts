@@ -52,9 +52,9 @@ export function keepConnected<C extends Connected>(options: KeepConnectedOptions
         up = true
         connected(client)
         client.onClose(() => {
+          // stop() clears current before it closes the client, so a stopped loop returns here.
           if (current !== client) return
           current = null
-          if (stopped) return
           disconnected(null, true)
           retry()
         })

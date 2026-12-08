@@ -35,7 +35,10 @@ describe('remote navigation', () => {
   it('shows no focus until the first move, like the board at rest', () => {
     expect(run([]).focus).toBeNull()
     expect(run([{ action: 'select' }])).toEqual(initialState)
-    expect(run([{ action: 'right' }]).focus).toBe(0)
+    // The first arrow, whichever it is, shows the focus on the first icon, Gallery.
+    for (const action of ['up', 'down', 'left', 'right'] as const) {
+      expect(run([{ action }]).focus, action).toBe(at('Gallery'))
+    }
   })
 
   it('moves within a row and stops at its ends', () => {

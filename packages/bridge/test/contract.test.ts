@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import type { AppManifest } from '@studio/config/app-manifest'
 import Ajv2020 from 'ajv/dist/2020.js'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { generate, OUTPUT } from '../scripts/gen-types.ts'
 import {
   CapabilityClient,
@@ -185,7 +185,7 @@ describe('glass.schema.json', () => {
     ])
   })
 
-  it("states each path's message limit, the numbers the clients and hosts use", () => {
+  it("states each path's message limit, the numbers in MESSAGE_LIMITS that the hosts enforce", () => {
     const description = (schema as { description: string }).description
     const bytes = (n: number) => `${n.toLocaleString('en-US')} bytes`
     expect(description).toContain(`${bytes(MESSAGE_LIMITS.ui)} on /ui`)
@@ -304,6 +304,39 @@ function welcoming(host: Transport) {
   })
 }
 
+/** A transport that never answers and records what connect leaves behind. */
+function silentStub() {
+  const listeners = new Set<(message: unknown) => void>()
+  const state = { closed: false }
+  const transport: Transport = {
+    send: () => {},
+    onMessage: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    onClose: () => () => {},
+    close: () => {
+      state.closed = true
+    },
+  }
+  return { transport, listeners, state }
+}
+
+/** Settles `promise` into a flag, so a test can see whether it has settled yet. */
+function watch(promise: Promise<unknown>) {
+  const state = { settled: false, error: undefined as unknown }
+  promise.then(
+    () => {
+      state.settled = true
+    },
+    (error: unknown) => {
+      state.settled = true
+      state.error = error
+    },
+  )
+  return state
+}
+
 describe('CapabilityClient when the connection ends or the host misbehaves', () => {
   it('fails a call in flight and every later call as unavailable, and says so once', async () => {
     const [ui, host] = memoryPair()
@@ -362,25 +395,47 @@ describe('CapabilityClient when the connection ends or the host misbehaves', () 
     host.onClose(() => {
       closed = true
     })
-    const late: unknown[] = []
-    ui.onMessage((message) => late.push(message))
     await expect(CapabilityClient.connect(ui, 'clock', 10)).rejects.toThrow('did not answer hello')
     await tick()
     expect(closed).toBe(true)
-    // A welcome that arrives after the timeout reaches nobody: the socket is gone.
-    host.send({ kind: 'welcome', version: 1 })
-    await tick()
-    expect(late).toEqual([])
   })
 
-  it('rejects an answer with no ok of true or false as internal, and says so', async () => {
+  it('leaves no listener behind when the host never answers, so a late welcome reaches nobody', async () => {
+    const { transport, listeners, state } = silentStub()
+    await expect(CapabilityClient.connect(transport, 'clock', 10)).rejects.toThrow(
+      'did not answer hello',
+    )
+    expect(listeners.size).toBe(0)
+    expect(state.closed).toBe(true)
+  })
+
+  it('waits five seconds for the answer to hello unless told otherwise', async () => {
+    vi.useFakeTimers()
+    try {
+      const { transport } = silentStub()
+      const result = watch(CapabilityClient.connect(transport, 'clock'))
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(result.settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(String(result.error)).toContain('did not answer hello')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['no ok', {}],
+    ['ok of "true"', { ok: 'true' }],
+    ['ok of 1', { ok: 1 }],
+    ['ok of null', { ok: null }],
+  ])('rejects an answer with %s as internal, and says so', async (_name, ok) => {
     const [ui, host] = memoryPair()
     host.onMessage((raw) => {
       const message = raw as { kind: string; id?: string; capability?: string; op?: string }
       if (message.kind === 'hello') host.send({ kind: 'welcome', version: 1 })
       if (message.kind !== 'request') return
       const { id, capability, op } = message
-      host.send({ kind: 'response', id, capability, op, result: { level: 0.5 } })
+      host.send({ kind: 'response', id, capability, op, ...ok, result: { level: 0.5 } })
     })
     const client = await CapabilityClient.connect(ui, 'clock')
     await expect(client.speaker.getVolume()).rejects.toMatchObject({
@@ -398,6 +453,8 @@ describe('CapabilityClient when the connection ends or the host misbehaves', () 
     host.send({ kind: 'event', topic: 'control' })
     host.send({ kind: 'event', topic: 'control', data: null })
     host.send({ kind: 'event', topic: 'control', data: 'select' })
+    host.send({ kind: 'event', topic: 'control', data: [] })
+    host.send({ kind: 'event', topic: 'control', data: ['select'] })
     host.send({ kind: 'event', topic: 'control', data: { action: 'select' } })
     await tick()
     expect(inputs).toEqual([{ action: 'select' }])
@@ -410,9 +467,13 @@ describe('CapabilityClient when the connection ends or the host misbehaves', () 
     host.close()
     await tick()
     let calls = 0
+    let kept = 0
     client.onClose(() => calls++)()
+    // A listener added after the end and kept is still called, once (keepConnected needs this).
+    client.onClose(() => kept++)
     await tick()
     expect(calls).toBe(0)
+    expect(kept).toBe(1)
   })
 
   it('closes the socket when the host refuses the hello', async () => {
@@ -495,9 +556,31 @@ describe('ControlClient when the session ends', () => {
     host.close()
     await tick()
     let calls = 0
+    let kept = 0
     client.onClose(() => calls++)()
+    client.onClose(() => kept++)
     await tick()
     expect(calls).toBe(0)
+    expect(kept).toBe(1)
+  })
+
+  it('leaves no listener behind when the mirror never answers, and waits five seconds by default', async () => {
+    const { transport, listeners, state } = silentStub()
+    await expect(ControlClient.connect(transport, 'token', 10)).rejects.toThrow(
+      'did not answer hello',
+    )
+    expect(listeners.size).toBe(0)
+    expect(state.closed).toBe(true)
+    vi.useFakeTimers()
+    try {
+      const result = watch(ControlClient.connect(silentStub().transport, 'token'))
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(result.settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(String(result.error)).toContain('did not answer hello')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('rejects connect when the mirror never answers, and closes the socket', async () => {
@@ -596,5 +679,15 @@ describe('memoryPair', () => {
     expect(toA).toEqual([])
     expect(toB).toEqual(['sent to b before a closed'])
     expect(ends).toBe(2)
+  })
+
+  it('delivers nothing to a listener the closing end adds after close', async () => {
+    const [a, b] = memoryPair()
+    const late: unknown[] = []
+    b.send('queued before a closed')
+    a.close()
+    a.onMessage((message) => late.push(message))
+    await tick()
+    expect(late).toEqual([])
   })
 })
