@@ -1,7 +1,7 @@
 import '@studio/ui/fonts.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import Remote from './Remote.tsx'
+import App from './App.tsx'
 import { start } from './start.ts'
 
 const container = document.getElementById('root')
@@ -12,7 +12,7 @@ const root = createRoot(container)
 start(location.search, (connected, send) => {
   root.render(
     <StrictMode>
-      <Remote connected={connected} send={send} />
+      <App connected={connected} send={send} />
     </StrictMode>,
   )
 })

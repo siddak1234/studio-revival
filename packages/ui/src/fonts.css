@@ -1,5 +1,7 @@
 /* Inter, bundled for offline use under the SIL Open Font License 1.1 (WEB-29, WEB-30).
    Static weights only: GeckoView 143 on Android 6 turns off variable fonts (FUP3-17). */
+@import "@fontsource/inter/300.css";
+@import "@fontsource/inter/400.css";
 @import "@fontsource/inter/500.css";
 @import "@fontsource/inter/600.css";
 @import "@fontsource/inter/700.css";

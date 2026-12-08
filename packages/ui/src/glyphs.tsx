@@ -254,20 +254,19 @@ export const boardIcons: readonly BoardIcon[] = [
     ),
   },
   {
-    label: 'Tools',
-    background: 'rgba(255,255,255,.2)',
-    light: true,
+    // In the board's Tools slot since 2026-12-08: the owner's Camera app (docs/plan/README.md).
+    label: 'Camera',
+    background: 'linear-gradient(180deg,#a4a4aa,#4c4c52)',
+    light: false,
     glyph: (style) => (
       <svg style={style} width={72} height={72} viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="6.2" cy="6.2" r="2.3" fill="#f8852c" />
-        <circle cx="12" cy="6.2" r="2.3" fill="#e24eb0" />
-        <circle cx="17.8" cy="6.2" r="2.3" fill="#41a3f7" />
-        <circle cx="6.2" cy="12" r="2.3" fill="#fbc93a" />
-        <circle cx="12" cy="12" r="2.3" fill="#f3ead6" />
-        <circle cx="17.8" cy="12" r="2.3" fill="#a6da42" />
-        <circle cx="6.2" cy="17.8" r="2.3" fill="#9064f4" />
-        <circle cx="12" cy="17.8" r="2.3" fill="#f25781" />
-        <circle cx="17.8" cy="17.8" r="2.3" fill="#22ac9c" />
+        <path
+          d="M4.2 7.6h3.1l1.5-2.2h6.4l1.5 2.2h3.1a1.7 1.7 0 0 1 1.7 1.7v8.6a1.7 1.7 0 0 1-1.7 1.7H4.2a1.7 1.7 0 0 1-1.7-1.7V9.3a1.7 1.7 0 0 1 1.7-1.7Z"
+          fill="#fff"
+        />
+        <circle cx="12" cy="13.4" r="4.1" fill="#2b2b30" />
+        <circle cx="12" cy="13.4" r="2.4" fill="#4a5a78" />
+        <circle cx="18.2" cy="10" r=".8" fill="#2b2b30" />
       </svg>
     ),
   },

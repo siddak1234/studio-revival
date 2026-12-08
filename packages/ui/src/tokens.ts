@@ -15,7 +15,8 @@ export const screen = {
 export const font = {
   family: "'Inter', system-ui, sans-serif",
   /** Static weights only: GeckoView 143 on Android 6 turns off variable fonts (FUP3-17). */
-  weights: { medium: 500, semibold: 600, bold: 700 },
+  /** Light and regular are for the Apple-style screens' numerals and body text (apple.ts). */
+  weights: { light: 300, regular: 400, medium: 500, semibold: 600, bold: 700 },
 } as const
 
 /**

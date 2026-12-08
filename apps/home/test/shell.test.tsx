@@ -79,7 +79,7 @@ describe('remote navigation', () => {
   it("clamps the middle row's fifth icon, Podcasts, to the last column of the outer rows", () => {
     const podcasts = { ...initialState, focus: at('Podcasts') }
     expect(run([{ action: 'up' }], podcasts).focus).toBe(at('Widgets'))
-    expect(run([{ action: 'down' }], podcasts).focus).toBe(at('Tools'))
+    expect(run([{ action: 'down' }], podcasts).focus).toBe(at('Camera'))
     expect(run([{ action: 'down' }, { action: 'up' }], podcasts).focus).toBe(at('Mindful'))
   })
 

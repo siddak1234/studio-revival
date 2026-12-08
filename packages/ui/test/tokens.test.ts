@@ -36,7 +36,7 @@ describe('design tokens follow the home view board', () => {
       'Notes',
       'Calendar',
       'Home',
-      'Tools',
+      'Camera',
     ])
     expect(railItems.map((item) => item.label)).toEqual(['Apps', 'Store', 'Settings'])
   })
