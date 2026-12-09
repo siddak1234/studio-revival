@@ -144,6 +144,15 @@ const icons = {
       <path d="M13.8 10.2a3.6 3.6 0 0 0-5.1 0l-3.1 3.1a3.6 3.6 0 0 0 5.1 5.1l1-1" />
     </g>
   ),
+  speaker: (
+    <g>
+      <path
+        d="M4 9.4h3.1l4.3-3.5a.6.6 0 0 1 1 .46v11.28a.6.6 0 0 1-1 .46L7.1 14.6H4a1 1 0 0 1-1-1V10.4a1 1 0 0 1 1-1Z"
+        fill="currentColor"
+      />
+      <path d="M15.4 9.3a3.8 3.8 0 0 1 0 5.4M18 6.8a7.4 7.4 0 0 1 0 10.4" {...line} />
+    </g>
+  ),
 } satisfies Record<string, ReactElement>
 
 export type IconName = keyof typeof icons

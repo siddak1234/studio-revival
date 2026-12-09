@@ -93,6 +93,7 @@ export type CapabilityRequest =
   | PhotosPutRequest
   | PhotosFinishRequest
   | PhotosSendRequest
+  | PairingStatusRequest
 /**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CapabilityResponse".
@@ -124,6 +125,7 @@ export type CapabilitySuccess =
   | PhotosPutResponse
   | PhotosFinishResponse
   | PhotosSendResponse
+  | PairingStatusResponse
 /**
  * Host to UI. An event about a capability goes only to sockets whose app's manifest lists that capability; control events go to every UI socket.
  *
@@ -131,7 +133,14 @@ export type CapabilitySuccess =
  * via the `definition` "CapabilityEvent".
  */
 export type CapabilityEvent =
-  ControlEvent | CameraEvent | MicEvent | DisplayEvent | SpeakerEvent | SettingsEvent | PhotosEvent
+  | ControlEvent
+  | CameraEvent
+  | MicEvent
+  | DisplayEvent
+  | SpeakerEvent
+  | SettingsEvent
+  | PhotosEvent
+  | PairingEvent
 /**
  * What the phone remote board can send (plan p. 13): the touch surface ('Swipe to move · tap to select' on the board), Back, Home, Play/pause, Voice, Open Closet and volume.
  *
@@ -340,6 +349,22 @@ export interface UploadPart {
    * The piece, in base64.
    */
   data: string
+}
+/**
+ * How a phone pairs with the mirror, and how many are paired.
+ *
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "PairingStatus".
+ */
+export interface PairingStatus {
+  /**
+   * What the mirror's QR code carries (decision 13): the address of the remote's page, which the mirror serves on the home network, with the mirror's /remote address and its pairing token in its query. null while the mirror has no address on the home network.
+   */
+  link: string | null
+  /**
+   * How many phone remotes are paired now: welcomed, and still connected.
+   */
+  phones: number
 }
 /**
  * The first message on a socket. It names the one app that socket speaks for; the page says which app it is, and with one web bundle (decision 14) the host cannot check that claim. The host answers welcome, or CapabilityDenied when it cannot accept the hello, and closes a socket that says hello again, whatever that hello holds.
@@ -601,6 +626,17 @@ export interface PhotosSendRequest {
 }
 /**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "PairingStatusRequest".
+ */
+export interface PairingStatusRequest {
+  kind: 'request'
+  id: RequestId
+  app: AppId
+  capability: 'pairing'
+  op: 'status'
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CameraStatusResponse".
  */
 export interface CameraStatusResponse {
@@ -829,6 +865,18 @@ export interface PhotosSendResponse {
 }
 /**
  * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "PairingStatusResponse".
+ */
+export interface PairingStatusResponse {
+  kind: 'response'
+  id: RequestId
+  ok: true
+  capability: 'pairing'
+  op: 'status'
+  result: PairingStatus
+}
+/**
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
  * via the `definition` "CapabilityFailure".
  */
 export interface CapabilityFailure {
@@ -932,6 +980,17 @@ export interface PhotosEvent {
   kind: 'event'
   topic: 'photos'
   data: Photo
+}
+/**
+ * Sent when a phone remote pairs or leaves, and when the mirror's link changes.
+ *
+ * This interface was referenced by `GlassContracts`'s JSON-Schema
+ * via the `definition` "PairingEvent".
+ */
+export interface PairingEvent {
+  kind: 'event'
+  topic: 'pairing'
+  data: PairingStatus
 }
 /**
  * First message from a remote. Pairing by scanning a QR code on the mirror is the plan's (p. 18); that the QR carries this token is this build's design (Phase 0 choice), and its format is set in Phase 3. The host answers welcome or ControlDenied, and closes a socket that says hello again, whatever that hello holds.

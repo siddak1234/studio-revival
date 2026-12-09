@@ -11,6 +11,7 @@ export type { ControlDeniedReason, PhotoRefusedReason } from './control-client.t
 export { ControlClient, ControlDeniedError, PhotoRefusedError } from './control-client.ts'
 export type * from './generated/glass.ts'
 export { CALENDAR_FEED_LIMIT, MESSAGE_LIMITS } from './limits.ts'
+export { pairingLink } from './pairing.ts'
 export type { NewPhoto } from './photos.ts'
 export {
   checkPhoto,

@@ -10,8 +10,8 @@ import studio.glasshost.contract.UploadStart
 import studio.glasshost.contract.Volume
 
 // The parts of glass-host that touch the device. Each is an interface, so the core runs and is
-// tested on the JVM with in-memory fakes; the Android implementations come with the Android module
-// in Phase 2, once the engine is chosen (decision 1, docs/plan/README.md).
+// tested on the JVM with in-memory fakes; the Android implementations are the Android module's
+// (Phase 2, with GeckoView: decision 1, docs/plan/README.md).
 
 /** What the host needs from an app's `apps/<name>/app.manifest.json`: its id and the capabilities it lists. */
 data class AppManifest(val id: String, val capabilities: Set<String>)
@@ -93,9 +93,19 @@ interface PhotoStorePort {
 }
 
 /**
+ * The link the mirror's QR code carries (pairing.status; decision 13): the remote's page on the home
+ * network, with the mirror's /remote address and the pairing token in its query ([pairingLink]);
+ * null while the mirror has no address on the home network. Read at each pairing.status and each
+ * pairing event, on the host's thread.
+ */
+fun interface PairingPort {
+    fun link(): String?
+}
+
+/**
  * One port per capability the Capability API names (plan p. 6: "camera frame, mic, display,
- * storage, speaker"), the feed the calendar reads, and the photos the mirror keeps. The host's
- * settings live in [storage].
+ * storage, speaker"), the feed the calendar reads, the photos the mirror keeps, and the link a
+ * phone pairs with. The host's settings live in [storage].
  */
 class Ports(
     val camera: PermissionPort,
@@ -105,4 +115,5 @@ class Ports(
     val speaker: SpeakerPort,
     val feed: FeedPort,
     val photos: PhotoStorePort,
+    val pairing: PairingPort,
 )

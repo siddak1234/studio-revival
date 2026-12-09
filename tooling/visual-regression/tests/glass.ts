@@ -26,11 +26,15 @@ const BRIDGE = 'ws://host.invalid/ui'
 /** The calendar link the stand-in host holds, as if the phone remote had set it. */
 const CALENDAR_LINK = 'https://calendar.invalid/basic.ics'
 
+/** The link the stand-in mirror's QR code carries: its remote, on the home network's addresses. */
+export const PAIRING_LINK =
+  'http://192.168.1.20:7070/?mirror=ws%3A%2F%2F192.168.1.20%3A7071%2Fremote&token=Qk9lR3d2Y2xpZW50X3Rva2Vu'
+
 interface Request {
   id: string
   capability: string
   op: string
-  args?: { key?: string; id?: string; part?: 'full' | 'thumbnail' }
+  args?: { key?: string; id?: string; part?: 'full' | 'thumbnail'; level?: number }
 }
 
 /** What the stand-in host holds. */
@@ -39,9 +43,18 @@ export interface StandIn {
   calendarLink: string | null
   /** The photos on the mirror, newest first. */
   photos: readonly SamplePhoto[]
+  /** How many phone remotes are paired: one, whose input the stand-in relays, unless a test says none. */
+  phones: number
+  /** The speaker's level. */
+  volume: number
 }
 
-const holding: StandIn = { calendarLink: CALENDAR_LINK, photos: SAMPLE_PHOTOS }
+const holding: StandIn = {
+  calendarLink: CALENDAR_LINK,
+  photos: SAMPLE_PHOTOS,
+  phones: 1,
+  volume: 0.5,
+}
 
 /** A JPEG part of a sample photo, in base64; null for a full picture the sample does not have. */
 function part(photos: readonly SamplePhoto[], id: string | undefined, which: string | undefined) {
@@ -56,7 +69,10 @@ function part(photos: readonly SamplePhoto[], id: string | undefined, which: str
  * (@studio/media/testing), which Share sends to one phone. It answers nothing else, which no
  * screen asks for.
  */
-function answer({ id, capability, op, args }: Request, { calendarLink, photos }: StandIn): object {
+function answer(
+  { id, capability, op, args }: Request,
+  { calendarLink, photos, phones, volume }: StandIn,
+): object {
   const data = part(photos, args?.id, args?.part)
   const result =
     capability === 'camera'
@@ -71,7 +87,11 @@ function answer({ id, capability, op, args }: Request, { calendarLink, photos }:
               ? { id: args?.id, part: args?.part, data }
               : capability === 'photos' && op === 'send'
                 ? { phones: 1 }
-                : null
+                : capability === 'pairing' && op === 'status'
+                  ? { link: PAIRING_LINK, phones }
+                  : capability === 'speaker'
+                    ? { level: op === 'setVolume' ? args?.level : volume }
+                    : null
   return result === null
     ? { kind: 'response', id, ok: false, error: { code: 'unsupported', message: 'not here' } }
     : { kind: 'response', id, ok: true, capability, op, result }
@@ -100,22 +120,14 @@ function stillCamera() {
   }
 }
 
+type Steps = ReadonlyArray<{ input: string; after: (page: Page) => Locator }>
+
 /**
- * Opens the built home view on the app `id` (`?open=`), with a stand-in for the Capability API host
- * inside the page (Playwright's routeWebSocket): it welcomes each socket's hello, answers an app's
- * own socket (AppProps.client) as `answer` does, and relays the phone remote's `inputs` on the
- * shell's, one at a time, as glass-host relays the remote's. After each input, `after` must show,
- * so an input the app missed fails the test rather than its screenshot. No host runs and no port
- * is bound.
+ * Stands in for the Capability API host inside the page (Playwright's routeWebSocket): it welcomes
+ * each socket's hello, answers each socket's requests as `answer` does, and returns how to relay
+ * the phone remote's input on the shell's socket, as glass-host relays the remote's.
  */
-export async function openApp(
-  page: Page,
-  id: string,
-  window: string,
-  steps: ReadonlyArray<{ input: string; after: (page: Page) => Locator }> = [],
-  standIn: Partial<StandIn> = {},
-): Promise<void> {
-  const held = { ...holding, ...standIn }
+async function standInHost(page: Page, held: StandIn): Promise<(action: string) => void> {
   let relay: (action: string) => void = () => {
     throw new Error('the shell never connected to the stand-in host')
   }
@@ -136,9 +148,11 @@ export async function openApp(
       }
     })
   })
-  await page.goto(`/?open=${id}&bridge=${encodeURIComponent(BRIDGE)}`)
-  // The app's code loads after the shell's: wait for its window.
-  await expect(page.getByRole('region', { name: window })).toBeVisible()
+  return (action) => relay(action)
+}
+
+/** Relays each step's input once the page has drawn twice, and waits for what it must show. */
+async function play(page: Page, relay: (action: string) => void, steps: Steps): Promise<void> {
   for (const { input, after } of steps) {
     // Two frames, so that the app has subscribed to its input (a passive effect) before it comes.
     await page.evaluate(
@@ -150,6 +164,44 @@ export async function openApp(
   await page.evaluate(async () => {
     await document.fonts.ready
   })
+}
+
+/**
+ * Opens the built home view on the app `id` (`?open=`), with a stand-in for the Capability API host
+ * inside the page (Playwright's routeWebSocket): it welcomes each socket's hello, answers an app's
+ * own socket (AppProps.client) as `answer` does, and relays the phone remote's `inputs` on the
+ * shell's, one at a time, as glass-host relays the remote's. After each input, `after` must show,
+ * so an input the app missed fails the test rather than its screenshot. No host runs and no port
+ * is bound.
+ */
+export async function openApp(
+  page: Page,
+  id: string,
+  window: string,
+  steps: Steps = [],
+  standIn: Partial<StandIn> = {},
+): Promise<void> {
+  const relay = await standInHost(page, { ...holding, ...standIn })
+  await page.goto(`/?open=${id}&bridge=${encodeURIComponent(BRIDGE)}`)
+  // The app's code loads after the shell's: wait for its window.
+  await expect(page.getByRole('region', { name: window })).toBeVisible()
+  await play(page, relay, steps)
+}
+
+/**
+ * Opens the built home view with no app open, joined to the stand-in host as openApp's is, and
+ * plays `steps`, once `ready` shows.
+ */
+export async function openHome(
+  page: Page,
+  ready: (page: Page) => Locator,
+  steps: Steps = [],
+  standIn: Partial<StandIn> = {},
+): Promise<void> {
+  const relay = await standInHost(page, { ...holding, ...standIn })
+  await page.goto(`/?bridge=${encodeURIComponent(BRIDGE)}`)
+  await expect(ready(page)).toBeVisible()
+  await play(page, relay, steps)
 }
 
 /**

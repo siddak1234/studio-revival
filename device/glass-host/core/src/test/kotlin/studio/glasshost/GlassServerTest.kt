@@ -47,6 +47,17 @@ class GlassServerTest {
         harness?.stop()
     }
 
+    @Test
+    fun `runs a task on the host's thread, and none once it has stopped`() {
+        val h = Harness()
+        val ran = LinkedBlockingQueue<String>()
+        h.server.onHostThread { ran.add(Thread.currentThread().name) }
+        assertEquals("glass-host", ran.poll(5, TimeUnit.SECONDS))
+        h.stop()
+        h.server.onHostThread { ran.add("after the stop") }
+        assertNull(ran.poll(200, TimeUnit.MILLISECONDS))
+    }
+
     private fun refusal(connect: () -> Unit): Throwable =
         assertThrows(ExecutionException::class.java) { connect() }.cause!!
 
@@ -256,6 +267,7 @@ class GlassServerTest {
             },
             ports.feed,
             ports.photos,
+            ports.pairing,
         )
         val h = start(ports = failing)
         val clock = h.ui("clock")

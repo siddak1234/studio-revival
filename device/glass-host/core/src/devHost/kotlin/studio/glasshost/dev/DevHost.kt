@@ -3,9 +3,12 @@ package studio.glasshost.dev
 import studio.glasshost.GlassHost
 import studio.glasshost.GlassServer
 import studio.glasshost.PairingCheck
+import studio.glasshost.PairingPort
+import studio.glasshost.pairingLink
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
 
 // glass-host's core run on the Mac as a dev host, in place of the preview's mock host: the UI's
@@ -15,6 +18,12 @@ import kotlin.system.exitProcess
 
 /** The mock host's pairing token (tooling/preview/shared.ts, DEV_PAIRING_TOKEN), which the dev remote sends. */
 const val DEV_PAIRING_TOKEN = "dev"
+
+/**
+ * The remote's dev server (packages/config/vite/dev-ports.ts, devPorts.remote), which the dev host's
+ * pairing link opens, as the mock host's does.
+ */
+const val REMOTE_DEV_PAGE = "http://localhost:5175/"
 
 /** Both of the dev host's listeners are on 127.0.0.1, so nothing off this Mac reaches them. */
 private val LOOPBACK: InetAddress = InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1))
@@ -47,17 +56,25 @@ data class DevHostOptions(val apps: File, val uiPort: Int, val remotePort: Int) 
  * Starts the dev host: [GlassServer] serving [GlassHost] with the fake device ports, which answer
  * as the mock host does ([fakePorts]), the app manifests in [DevHostOptions.apps], read as the mock
  * reads them ([RepositoryManifests]), and the mock's pairing token, with `/ui` and `/remote` both on
- * 127.0.0.1 at the ports given. [log] gets each read of the manifests that fails, and [onFailure] a
+ * 127.0.0.1 at the ports given; its pairing link opens the remote's dev server ([REMOTE_DEV_PAGE]). [log] gets each read of the manifests that fails, and [onFailure] a
  * listener that stops, as GlassServer's own. Throws [IOException] when the manifests cannot be read
  * or a port cannot be listened on.
  */
 fun startDevHost(options: DevHostOptions, log: (String) -> Unit, onFailure: (IOException) -> Unit): GlassServer {
+    // The link names the port /remote is bound to, which a request can ask for only once it is bound.
+    val server = AtomicReference<GlassServer>()
+    val link = PairingPort {
+        pairingLink(REMOTE_DEV_PAGE, "ws://127.0.0.1:${server.get().remotePort}/remote", DEV_PAIRING_TOKEN)
+    }
     val host = GlassHost(
         RepositoryManifests(options.apps, log),
         PairingCheck { it == DEV_PAIRING_TOKEN },
-        fakePorts(HttpFeed()),
+        fakePorts(HttpFeed(), pairing = link),
     )
-    return GlassServer(host, options.uiPort, LOOPBACK, options.remotePort, onFailure).also { it.start() }
+    return GlassServer(host, options.uiPort, LOOPBACK, options.remotePort, onFailure).also {
+        server.set(it)
+        it.start()
+    }
 }
 
 /** `./gradlew :core:runDevHost --args="--ui-port <port> --remote-port <port>"`; the task adds `--apps`. */

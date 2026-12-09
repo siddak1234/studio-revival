@@ -219,6 +219,34 @@ class GlassHostTest {
         assertEquals(listOf(WELCOME), agenda.sent)
     }
 
+    @Test
+    fun `tells the apps that list pairing when the link changes, with the link the port gives then`() {
+        var link: String? = null
+        val host = GlassHost(
+            AppManifests { listOf(AppManifest("hall", setOf("pairing")), AppManifest("clock", emptySet())) },
+            PairingCheck { it == DEV_PAIRING_TOKEN },
+            fakePorts(pairing = PairingPort { link }),
+        )
+        val hall = ui()
+        host.connectUi(hall).deliver(Side.UI, hello("hall"))
+        val clock = ui()
+        host.connectUi(clock).deliver(Side.UI, hello("clock"))
+        val address = "http://10.0.0.7:7070/?mirror=ws%3A%2F%2F10.0.0.7%3A7071%2Fremote&token=t"
+        link = address
+        host.linkChanged()
+        link = null
+        host.linkChanged()
+        assertEquals(
+            listOf(
+                WELCOME,
+                event("pairing", """{"link":"$address","phones":0}"""),
+                event("pairing", """{"link":null,"phones":0}"""),
+            ),
+            hall.sent,
+        )
+        assertEquals(listOf(WELCOME), clock.sent)
+    }
+
     private companion object {
         val WELCOME = json("""{"kind":"welcome","version":1}""")
         const val REMOTE_HELLO = """{"kind":"hello","protocol":"control","version":1,"pairingToken":"$DEV_PAIRING_TOKEN"}"""

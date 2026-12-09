@@ -5,6 +5,14 @@
     <!-- Lay out in the phone's CSS px, the unit of the 390x844 Remote board. -->
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Studio Mirror Remote</title>
+    <!-- Added to the phone's home screen, it opens on its own, black, as a remote (decision 13).
+         The manifest names no start_url, so the remote opens at the link it was added from: the
+         mirror's address and pairing token stay in it. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="apple-mobile-web-app-title" content="Mirror" />
     <style>
       /* The remote fills the phone's viewport (README.md, Choices). */
       html,

@@ -129,10 +129,10 @@ class MockHostScenariosTest {
         }
 
         @Test
-        fun `answers all 19 operations by the schema for an app that lists every capability`() {
+        fun `answers all 20 operations by the schema for an app that lists every capability`() {
             val all = AppManifest(
                 "kitchen-sink",
-                setOf("camera", "mic", "display", "storage", "speaker", "settings", "calendar", "photos"),
+                setOf("camera", "mic", "display", "storage", "speaker", "settings", "calendar", "photos", "pairing"),
             )
             start(AppManifests { listOf(all) }).ui("kitchen-sink").checkAllOperations("kitchen-sink")
         }
@@ -495,6 +495,51 @@ class MockHostScenariosTest {
             assertEquals(sent, b.next())
             album.send(request("2", "album", "photos", "send", """{"id":"9"}"""))
             assertEquals(unavailable("2", "no photo 9 is on the mirror"), album.next())
+        }
+    }
+
+    @Nested
+    inner class `mock pairing` {
+        private val link = "http://localhost:5175/?mirror=ws%3A%2F%2Flocalhost%3A5174%2Fremote&token=dev"
+
+        private fun pairingHarness() = Harness(
+            AppManifests { listOf(AppManifest("hall", setOf("pairing")), AppManifest("clock", emptySet())) },
+            ports = fakePorts(pairing = PairingPort { link }),
+        ).also { harness = it }
+
+        private fun status(phones: Int) = """{"link":"$link","phones":$phones}"""
+
+        @Test
+        fun `answers with its link and the phones paired, and tells of each that pairs or leaves`() {
+            val h = pairingHarness()
+            val hall = h.ui("hall")
+            hall.send(request("1", "hall", "pairing", "status"))
+            assertEquals(success("1", "pairing", "status", status(0)), hall.next())
+            val first = h.remote()
+            assertEquals(event("pairing", status(1)), hall.next())
+            val second = h.remote()
+            assertEquals(event("pairing", status(2)), hall.next())
+            hall.send(request("2", "hall", "pairing", "status"))
+            assertEquals(success("2", "pairing", "status", status(2)), hall.next())
+            first.close()
+            assertEquals(event("pairing", status(1)), hall.next())
+            val refused = h.connect(Side.REMOTE)
+            refused.send("""{"kind":"hello","protocol":"control","version":1,"pairingToken":"wrong"}""")
+            assertEquals(json("""{"kind":"denied","reason":"bad-token"}"""), refused.next())
+            refused.awaitClose()
+            second.close()
+            assertEquals(event("pairing", status(0)), hall.next())
+            assertEquals(emptyList<Any>(), hall.drain())
+        }
+
+        @Test
+        fun `tells only the apps that list pairing, and refuses it to the others`() {
+            val h = pairingHarness()
+            val clock = h.ui("clock")
+            h.remote()
+            clock.send(request("1", "clock", "pairing", "status"))
+            assertEquals("denied", failureCode("1", clock.next()))
+            assertEquals(emptyList<Any>(), clock.drain())
         }
     }
 

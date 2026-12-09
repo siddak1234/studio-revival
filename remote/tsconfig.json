@@ -1,5 +1,7 @@
 {
   "extends": "@studio/config/tsconfig.base.json",
   "compilerOptions": { "types": ["vite/client"] },
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  // Read in Node: checked with tsconfig.node.json, which has its types.
+  "exclude": ["test/manifest.test.ts"]
 }

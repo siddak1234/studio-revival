@@ -222,7 +222,7 @@ describe('mock Capability API', () => {
     expect(closed).toBe(true)
   })
 
-  it('answers all 19 operations by the schema for an app that lists every capability', async () => {
+  it('answers all 20 operations by the schema for an app that lists every capability', async () => {
     const all: AppManifest = {
       id: 'kitchen-sink',
       label: 'Kitchen sink',
@@ -235,6 +235,7 @@ describe('mock Capability API', () => {
         'settings',
         'calendar',
         'photos',
+        'pairing',
       ],
     }
     const host = newHost([all])
@@ -266,6 +267,7 @@ describe('mock Capability API', () => {
     expect(photo).toEqual({ id: '1', taken: TAKEN, source: 'mirror', width: 1080, height: 1440 })
     await expect(client.photos.get('1', 'thumbnail')).resolves.toEqual(newPhoto().thumbnail)
     await expect(client.photos.send('1')).resolves.toBe(0)
+    await expect(client.pairing.status()).resolves.toEqual({ link: null, phones: 0 })
     await tick()
     expect(events.filter((m) => (m as { kind: string }).kind === 'event')).toEqual([
       { kind: 'event', topic: 'camera', data: granted },
@@ -692,6 +694,54 @@ describe('mock photos', () => {
       code: 'unavailable',
       message: 'no photo 9 is on the mirror',
     })
+  })
+})
+
+describe('mock pairing', () => {
+  const LINK = 'http://localhost:5175/?mirror=ws%3A%2F%2Flocalhost%3A5174%2Fremote&token=dev'
+  const pairingHost = () =>
+    createMockHost({
+      manifests: () => [
+        { id: 'hall', label: 'Hall', capabilities: ['pairing'] },
+        { id: 'clock', label: 'Clock', capabilities: [] },
+      ],
+      pairingToken: DEV_PAIRING_TOKEN,
+      pairingLink: LINK,
+    })
+  const pairingEvents = (messages: unknown[]) =>
+    messages.filter((m) => (m as { topic?: string }).topic === 'pairing')
+
+  it('answers with its link and the phones paired, and tells of each that pairs or leaves', async () => {
+    const host = pairingHost()
+    const transport = attach(host, 'ui')
+    const hall = await CapabilityClient.connect(transport, 'hall')
+    const heard = inbox(transport)
+    await expect(hall.pairing.status()).resolves.toEqual({ link: LINK, phones: 0 })
+    const first = await ControlClient.connect(attach(host, 'remote'), DEV_PAIRING_TOKEN)
+    const second = await ControlClient.connect(attach(host, 'remote'), DEV_PAIRING_TOKEN)
+    await expect(hall.pairing.status()).resolves.toEqual({ link: LINK, phones: 2 })
+    first.close()
+    await tick()
+    await expect(ControlClient.connect(attach(host, 'remote'), 'wrong')).rejects.toThrow()
+    second.close()
+    await tick()
+    expect(pairingEvents(heard).map((m) => (m as { data: unknown }).data)).toEqual([
+      { link: LINK, phones: 1 },
+      { link: LINK, phones: 2 },
+      { link: LINK, phones: 1 },
+      { link: LINK, phones: 0 },
+    ])
+  })
+
+  it('tells only the apps that list pairing, and refuses it to the others', async () => {
+    const host = pairingHost()
+    const transport = attach(host, 'ui')
+    const clock = await CapabilityClient.connect(transport, 'clock')
+    const heard = inbox(transport)
+    await ControlClient.connect(attach(host, 'remote'), DEV_PAIRING_TOKEN)
+    await tick()
+    expect(pairingEvents(heard)).toEqual([])
+    await expect(clock.pairing.status()).rejects.toMatchObject({ code: 'denied' })
   })
 })
 

@@ -35,6 +35,7 @@ function render(client: CapabilityClient | null) {
         onInput={client ? (listener) => client.onControl(listener) : undefined}
         initialApp={initialApp}
         connectApp={connectApp}
+        host={client}
       />
     </StrictMode>,
   )

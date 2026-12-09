@@ -139,7 +139,12 @@ class GlassServer internal constructor(
         hostThread.awaitTermination(STOP_TIMEOUT_MILLIS.toLong(), TimeUnit.MILLISECONDS)
     }
 
-    private fun onHostThread(task: () -> Unit) {
+    /**
+     * Runs [task] on the host's thread, where every call into the host runs: each socket's messages,
+     * and news from the device, such as [GlassHost.linkChanged]. A task that throws does not stop
+     * the thread; once the server stops, a task is dropped.
+     */
+    fun onHostThread(task: () -> Unit) {
         try {
             hostThread.execute {
                 try {

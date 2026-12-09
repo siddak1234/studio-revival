@@ -105,7 +105,7 @@ describe('remote navigation', () => {
     )
   })
 
-  it('does nothing yet on Play or pause, Voice and volume at home', () => {
+  it('leaves the board as it is on Play or pause, Voice and volume at home', () => {
     const idle: Input[] = [
       { action: 'playPause' },
       { action: 'voice' },
@@ -147,7 +147,7 @@ describe('input while an app is open', () => {
     }
   })
 
-  it('keeps Play or pause, Voice and volume with the shell, which does nothing with them yet', () => {
+  it('keeps Play or pause, Voice and volume with the shell, and leaves the app as it is', () => {
     const kept: Input[] = [
       { action: 'playPause' },
       { action: 'voice' },

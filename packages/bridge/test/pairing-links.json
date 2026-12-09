@@ -1,0 +1,20 @@
+[
+  {
+    "page": "http://192.168.1.20:7070/",
+    "mirror": "ws://192.168.1.20:7071/remote",
+    "token": "Qk9lR3d2Y2xpZW50X3Rva2Vu",
+    "link": "http://192.168.1.20:7070/?mirror=ws%3A%2F%2F192.168.1.20%3A7071%2Fremote&token=Qk9lR3d2Y2xpZW50X3Rva2Vu"
+  },
+  {
+    "page": "http://localhost:5175/",
+    "mirror": "ws://localhost:5174/remote",
+    "token": "dev",
+    "link": "http://localhost:5175/?mirror=ws%3A%2F%2Flocalhost%3A5174%2Fremote&token=dev"
+  },
+  {
+    "page": "http://10.0.0.7:7070/",
+    "mirror": "ws://10.0.0.7:7071/remote",
+    "token": "aZ09-_",
+    "link": "http://10.0.0.7:7070/?mirror=ws%3A%2F%2F10.0.0.7%3A7071%2Fremote&token=aZ09-_"
+  }
+]

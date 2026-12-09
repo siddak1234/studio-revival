@@ -240,6 +240,26 @@
         }
       }
     },
+    "PairingStatus": {
+      "title": "PairingStatus",
+      "description": "How a phone pairs with the mirror, and how many are paired.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["link", "phones"],
+      "properties": {
+        "link": {
+          "description": "What the mirror's QR code carries (decision 13): the address of the remote's page, which the mirror serves on the home network, with the mirror's /remote address and its pairing token in its query. null while the mirror has no address on the home network.",
+          "type": ["string", "null"],
+          "maxLength": 2048
+        },
+        "phones": {
+          "description": "How many phone remotes are paired now: welcomed, and still connected.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      }
+    },
     "CapabilityHello": {
       "title": "CapabilityHello",
       "description": "The first message on a socket. It names the one app that socket speaks for; the page says which app it is, and with one web bundle (decision 14) the host cannot check that claim. The host answers welcome, or CapabilityDenied when it cannot accept the hello, and closes a socket that says hello again, whatever that hello holds.",
@@ -286,7 +306,8 @@
         { "$ref": "#/$defs/PhotosBeginRequest" },
         { "$ref": "#/$defs/PhotosPutRequest" },
         { "$ref": "#/$defs/PhotosFinishRequest" },
-        { "$ref": "#/$defs/PhotosSendRequest" }
+        { "$ref": "#/$defs/PhotosSendRequest" },
+        { "$ref": "#/$defs/PairingStatusRequest" }
       ]
     },
     "CameraStatusRequest": {
@@ -588,6 +609,19 @@
         }
       }
     },
+    "PairingStatusRequest": {
+      "title": "PairingStatusRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "app", "capability", "op"],
+      "properties": {
+        "kind": { "const": "request" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "app": { "$ref": "#/$defs/AppId" },
+        "capability": { "const": "pairing" },
+        "op": { "const": "status" }
+      }
+    },
     "CapabilityResponse": {
       "title": "CapabilityResponse",
       "oneOf": [{ "$ref": "#/$defs/CapabilitySuccess" }, { "$ref": "#/$defs/CapabilityFailure" }]
@@ -614,7 +648,8 @@
         { "$ref": "#/$defs/PhotosBeginResponse" },
         { "$ref": "#/$defs/PhotosPutResponse" },
         { "$ref": "#/$defs/PhotosFinishResponse" },
-        { "$ref": "#/$defs/PhotosSendResponse" }
+        { "$ref": "#/$defs/PhotosSendResponse" },
+        { "$ref": "#/$defs/PairingStatusResponse" }
       ]
     },
     "CameraStatusResponse": {
@@ -883,6 +918,20 @@
         "result": { "$ref": "#/$defs/PhotoSent" }
       }
     },
+    "PairingStatusResponse": {
+      "title": "PairingStatusResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "ok", "capability", "op", "result"],
+      "properties": {
+        "kind": { "const": "response" },
+        "id": { "$ref": "#/$defs/RequestId" },
+        "ok": { "const": true },
+        "capability": { "const": "pairing" },
+        "op": { "const": "status" },
+        "result": { "$ref": "#/$defs/PairingStatus" }
+      }
+    },
     "CapabilityFailure": {
       "title": "CapabilityFailure",
       "type": "object",
@@ -916,7 +965,8 @@
         { "$ref": "#/$defs/DisplayEvent" },
         { "$ref": "#/$defs/SpeakerEvent" },
         { "$ref": "#/$defs/SettingsEvent" },
-        { "$ref": "#/$defs/PhotosEvent" }
+        { "$ref": "#/$defs/PhotosEvent" },
+        { "$ref": "#/$defs/PairingEvent" }
       ]
     },
     "ControlEvent": {
@@ -997,6 +1047,18 @@
         "kind": { "const": "event" },
         "topic": { "const": "photos" },
         "data": { "$ref": "#/$defs/Photo" }
+      }
+    },
+    "PairingEvent": {
+      "title": "PairingEvent",
+      "description": "Sent when a phone remote pairs or leaves, and when the mirror's link changes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "topic", "data"],
+      "properties": {
+        "kind": { "const": "event" },
+        "topic": { "const": "pairing" },
+        "data": { "$ref": "#/$defs/PairingStatus" }
       }
     },
     "CapabilityMessage": {
