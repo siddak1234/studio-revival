@@ -112,3 +112,37 @@ jobs:
             ${{ runner.os }}-gradle-
       - run: ./gradlew test --no-daemon
         working-directory: device/glass-host
+
+  # glass-host's Android app (Phase 2): built against GeckoView with the web bundles it carries, and
+  # its JVM tests run. The runner's image holds the Android SDK, and the build installs the platform
+  # it compiles against. Nothing runs on an emulator here: that is the Mac's (device/glass-host).
+  glass-host-android:
+    name: glass-host Android app (Gradle)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @studio/remote build
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ github.job }}-${{ hashFiles('device/glass-host/**/*.gradle.kts', 'device/glass-host/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-${{ github.job }}-
+            ${{ runner.os }}-gradle-
+      - run: ./gradlew -p android :app:assembleDebug :app:testDebugUnitTest --no-daemon
+        working-directory: device/glass-host
