@@ -64,14 +64,21 @@ class GlassServer internal constructor(
     remoteMessageLimit: Int,
     connectUi: (Connection<CapabilityMessage>) -> Session,
     connectRemote: (Connection<ControlMessage>) -> Session,
+    uiOrigin: String? = null,
 ) {
-    /** Serves [host]: each socket at `/ui` and `/remote` gets its [Session]. */
+    /**
+     * Serves [host]: each socket at `/ui` and `/remote` gets its [Session]. With [uiOrigin], `/ui`
+     * takes only a socket opened by that origin's pages, to its own loopback address: the device's
+     * page server, `http://127.0.0.1:<port>`, whose pages are the bundle. Without it, as in the dev
+     * host, `/ui` takes any local client (README.md, choice 21).
+     */
     constructor(
         host: GlassHost,
         uiPort: Int,
         remoteAddress: InetAddress,
         remotePort: Int,
         onFailure: (IOException) -> Unit,
+        uiOrigin: String? = null,
     ) : this(
         uiPort,
         remoteAddress,
@@ -81,6 +88,7 @@ class GlassServer internal constructor(
         REMOTE_MESSAGE_LIMIT,
         host::connectUi,
         host::connectRemote,
+        uiOrigin,
     )
 
     private val hostThread: ExecutorService = Executors.newSingleThreadExecutor { task ->
@@ -98,6 +106,7 @@ class GlassServer internal constructor(
                 CapabilityFailure(id, CapabilityFailureError(CapabilityFailureErrorCode.INTERNAL, "glass-host failed"))
             }
         },
+        origin = uiOrigin,
     )
     private val remoteListener = Listener<ControlMessage>(
         InetSocketAddress(remoteAddress, remotePort),
@@ -189,6 +198,8 @@ class GlassServer internal constructor(
         private val encode: (M) -> String,
         private val connect: (Connection<M>) -> Session,
         private val answerFailure: (JsonElement) -> M?,
+        /** The one origin whose pages may connect, to this listener's loopback address; null for any. */
+        private val origin: String? = null,
     ) : WebSocketServer(address, listOf<Draft>(MessageLimit(limit))) {
         init {
             // The sockets a stop closes linger in TIME_WAIT on this side for up to a minute; without
@@ -220,7 +231,20 @@ class GlassServer internal constructor(
             if (pathOf(request.resourceDescriptor) != path) {
                 throw InvalidDataException(CloseFrame.POLICY_VALIDATION, "no such path")
             }
+            if (origin != null && !fromOrigin(request)) {
+                throw InvalidDataException(CloseFrame.POLICY_VALIDATION, "not from the mirror's own pages")
+            }
             return super.onWebsocketHandshakeReceivedAsServer(conn, draft, request)
+        }
+
+        /**
+         * Whether [request] comes from [origin]'s pages, sent to this listener by its loopback name: a
+         * page elsewhere can neither send that Origin from a browser nor, by rebinding a name of its
+         * own to 127.0.0.1, that Host.
+         */
+        private fun fromOrigin(request: ClientHandshake): Boolean {
+            val host = request.getFieldValue("Host")
+            return request.getFieldValue("Origin") == origin && (host == "127.0.0.1:$port" || host == "localhost:$port")
         }
 
         override fun onStart() {

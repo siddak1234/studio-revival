@@ -114,14 +114,22 @@ class RawSocket private constructor(private val side: Side, private val socket: 
         private val MASK = byteArrayOf(1, 2, 3, 4)
 
         /**
-         * Connects to 127.0.0.1 and asks to upgrade [target]. Returns the socket and the status line
-         * of glass-host's answer; the socket carries frames only after `HTTP/1.1 101`.
+         * Connects to 127.0.0.1 and asks to upgrade [target], naming [host] and, if given, [origin].
+         * Returns the socket and the status line of glass-host's answer; the socket carries frames
+         * only after `HTTP/1.1 101`.
          */
-        fun upgrade(side: Side, port: Int, target: String = side.path): Pair<RawSocket, String> {
+        fun upgrade(
+            side: Side,
+            port: Int,
+            target: String = side.path,
+            host: String = "127.0.0.1:$port",
+            origin: String? = null,
+        ): Pair<RawSocket, String> {
             val socket = Socket("127.0.0.1", port)
             socket.soTimeout = Math.toIntExact(TestSocket.TIMEOUT_SECONDS * 1_000)
             val raw = RawSocket(side, socket)
-            val request = "GET $target HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nUpgrade: websocket\r\n" +
+            val request = "GET $target HTTP/1.1\r\nHost: $host\r\nUpgrade: websocket\r\n" +
+                (if (origin == null) "" else "Origin: $origin\r\n") +
                 "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
             raw.output.write(request.toByteArray(Charsets.US_ASCII))
             raw.output.flush()

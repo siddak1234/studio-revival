@@ -1,12 +1,8 @@
 package studio.glasshost.dev
 
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import studio.glasshost.AppManifest
 import studio.glasshost.AppManifests
-import studio.glasshost.JsonText
+import studio.glasshost.parseManifest
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -52,14 +48,4 @@ fun readManifests(apps: File): List<AppManifest> {
 
 private const val MANIFEST = "app.manifest.json"
 
-private fun manifestOf(file: File): AppManifest {
-    val manifest = JsonText.parse(file.readText()) as? JsonObject ?: throw IOException("$file is not a JSON object")
-    val id = manifest["id"]
-    if (id !is JsonPrimitive || !id.isString) throw IOException("$file has no string id")
-    val capabilities = when (val listed = manifest["capabilities"]) {
-        null, JsonNull -> emptySet()
-        is JsonArray -> listed.filter { it is JsonPrimitive && it.isString }.map { (it as JsonPrimitive).content }.toSet()
-        else -> throw IOException("$file lists its capabilities in something other than a list")
-    }
-    return AppManifest(id.content, capabilities)
-}
+private fun manifestOf(file: File): AppManifest = parseManifest(file.readText(), file.toString())

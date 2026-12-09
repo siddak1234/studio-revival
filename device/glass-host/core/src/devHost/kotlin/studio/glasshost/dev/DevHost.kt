@@ -2,6 +2,7 @@ package studio.glasshost.dev
 
 import studio.glasshost.GlassHost
 import studio.glasshost.GlassServer
+import studio.glasshost.HttpFeed
 import studio.glasshost.PairingCheck
 import studio.glasshost.PairingPort
 import studio.glasshost.pairingLink
