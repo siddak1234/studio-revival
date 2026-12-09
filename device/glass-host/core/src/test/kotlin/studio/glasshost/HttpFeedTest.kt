@@ -5,7 +5,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import studio.glasshost.dev.HttpFeed
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress

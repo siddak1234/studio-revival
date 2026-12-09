@@ -1,6 +1,5 @@
-package studio.glasshost.dev
+package studio.glasshost
 
-import studio.glasshost.FeedPort
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -9,10 +8,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * The dev host's calendar feed: fetched over HTTP on a thread of its own, as the Android module's
- * will be, so the host thread never waits on the network. Gives up [timeoutMillis] after the fetch
- * starts, however slowly the server sends, as the mock's fetch does, and stops reading once the
- * feed passes its limit.
+ * The calendar feed, on the device and in the dev host: fetched over HTTP on a thread of its own,
+ * so the host thread never waits on the network. Gives up [timeoutMillis] after the fetch starts,
+ * however slowly the server sends, as the mock's fetch does, and stops reading once the feed passes
+ * its limit. On the Mirror it uses Android's own HTTP stack and trust store, which decision 16
+ * leaves to be checked on the unit for the calendar's servers.
  */
 class HttpFeed(private val timeoutMillis: Int = 20_000) : FeedPort {
     private val threads = Executors.newCachedThreadPool { task ->

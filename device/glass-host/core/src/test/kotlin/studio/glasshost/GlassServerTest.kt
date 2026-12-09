@@ -111,6 +111,37 @@ class GlassServerTest {
     }
 
     @Test
+    fun `takes at ui only sockets from the origin it is given, to its loopback address`() {
+        val origin = "http://127.0.0.1:7073"
+        val host = GlassHost(AppManifests { TEST_MANIFESTS }, PairingCheck { it == DEV_PAIRING_TOKEN }, fakePorts())
+        val server = GlassServer(host, 0, IPV4_LOOPBACK, 0, { fail("a listener stopped: $it") }, uiOrigin = origin)
+        server.start()
+        try {
+            val port = server.uiPort
+            fun status(side: Side, host: String, origin: String?): String {
+                val (socket, status) = RawSocket.upgrade(side, if (side == Side.UI) port else server.remotePort, host = host, origin = origin)
+                socket.close()
+                return status
+            }
+            assertTrue(status(Side.UI, "127.0.0.1:$port", origin).startsWith("HTTP/1.1 101 "))
+            assertTrue(status(Side.UI, "localhost:$port", origin).startsWith("HTTP/1.1 101 "))
+            for ((asHost, asOrigin) in listOf(
+                "127.0.0.1:$port" to "http://192.168.1.30",
+                "127.0.0.1:$port" to null,
+                "127.0.0.1:$port" to "$origin/",
+                "attacker.example:$port" to origin,
+                "127.0.0.1" to origin,
+            )) {
+                assertTrue(status(Side.UI, asHost, asOrigin).startsWith("HTTP/1.1 404 "), "$asHost from $asOrigin")
+            }
+            // A phone's remote comes from the home network: /remote asks no origin of it.
+            assertTrue(status(Side.REMOTE, "127.0.0.1:${server.remotePort}", "http://192.168.1.30").startsWith("HTTP/1.1 101 "))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun `compares the path as sent, resolving no dot segments`() {
         assertEquals("/ui", GlassServer.pathOf("/ui?x=1#y"))
         assertEquals("/x/../ui", GlassServer.pathOf("/x/../ui?x=1"))
