@@ -7,6 +7,8 @@ export const devPorts = {
   home: 5173,
   /** tooling/preview: the harness and the mock host. */
   preview: 5174,
+  /** remote: the phone remote's dev server, which the mock host's pairing link opens. */
+  remote: 5175,
   /**
    * device/glass-host: its core run on this Mac as a dev host, in place of the mock host
    * (`:core:runDevHost`), serving the Capability API at /ui on 127.0.0.1.

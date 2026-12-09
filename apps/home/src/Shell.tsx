@@ -20,6 +20,10 @@ import {
   startState,
   step,
 } from './navigation.ts'
+import { PairingCard } from './PairingCard.tsx'
+import { usePairing } from './pairing.ts'
+import { VolumeHud } from './VolumeHud.tsx'
+import { useVolume } from './volume.ts'
 
 export interface ShellApp {
   /** The app's manifest (app.manifest.json): capabilities left out are none. */
@@ -42,6 +46,11 @@ export interface ShellProps {
   connectApp?:
     | ((app: string, render: (client: CapabilityClient | null) => void) => () => void)
     | undefined
+  /**
+   * The shell's own connection, the one main.tsx joins as `home`: how a phone pairs, which the
+   * shell shows while none is paired, and the speaker, which the remote's volume buttons move.
+   */
+  host?: CapabilityClient | null | undefined
 }
 
 /** The board's page count (its "pages" default). Paging itself is Phase 3 work. */
@@ -50,7 +59,13 @@ const BOARD_PAGES = 2
 /**
  * The home view: the shell that mounts the other apps (plan p. 8), drawn to the Home view board.
  */
-export default function Shell({ apps, onInput, initialApp = null, connectApp }: ShellProps) {
+export default function Shell({
+  apps,
+  onInput,
+  initialApp = null,
+  connectApp,
+  host = null,
+}: ShellProps) {
   const iconApps = useMemo(() => iconAppIds(apps), [apps])
   const appIds = useMemo(() => new Set(apps.map((app) => app.manifest.id)), [apps])
   const views = useMemo(() => new Map(apps.map((app) => [app.manifest.id, lazy(app.load)])), [apps])
@@ -78,16 +93,25 @@ export default function Shell({ apps, onInput, initialApp = null, connectApp }: 
     [appListeners],
   )
 
+  const pairing = usePairing(host)
+  const volume = useVolume(host)
+  const pressVolume = volume.press
+
   useEffect(
     () =>
       onInput?.((input) => {
+        // The volume buttons move the speaker, whatever is open: the shell keeps them (forApp).
+        if (input.action === 'volumeUp' || input.action === 'volumeDown') {
+          pressVolume(input.action)
+          return
+        }
         if (forApp(latest.current, input)) {
           for (const listener of [...appListeners]) listener(input)
         } else {
           update(step(latest.current, input, iconApps, appIds))
         }
       }),
-    [onInput, iconApps, appIds, appListeners, update],
+    [onInput, iconApps, appIds, appListeners, update, pressVolume],
   )
 
   const manifest = apps.find((app) => app.manifest.id === state.open)?.manifest
@@ -140,6 +164,10 @@ export default function Shell({ apps, onInput, initialApp = null, connectApp }: 
           </AppBoundary>
         ) : null}
       </AppBoundary>
+      {pairing !== null && pairing.phones === 0 && pairing.link !== null ? (
+        <PairingCard link={pairing.link} />
+      ) : null}
+      {volume.shown === null ? null : <VolumeHud level={volume.shown} />}
     </Screen>
   )
 }

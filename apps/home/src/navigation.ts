@@ -36,9 +36,9 @@ export function startState(open: string | null, appIds: ReadonlySet<string>): Ho
 
 /**
  * The inputs the open app gets: the arrows and Select, which Closet's board needs. The shell keeps
- * the rest: Back and Home close the app, Open Closet opens Closet, and Play or pause, Voice and
- * volume do nothing, as before apps took input; what they do is not settled (decision 18, and
- * Phase 3's "Not settled by the plan" in docs/plan).
+ * the rest: Back and Home close the app, Open Closet opens Closet, the volume buttons move the
+ * speaker (Shell.tsx, beside this state), and Play or pause and Voice do nothing yet: Voice waits
+ * for its recognizer (decision 18), and Play or pause for something to play.
  */
 const appInputs: ReadonlySet<Input['action']> = new Set(['up', 'down', 'left', 'right', 'select'])
 
@@ -72,8 +72,8 @@ export function iconAppIds(apps: ReadonlyArray<{ manifest: { id: string; label: 
  * move to. A vertical move and its reverse therefore come back to the same icon, except from the
  * middle row's fifth icon, whose column the outer rows lack. Select opens the focused icon's app;
  * Back and Home close it. Open Closet, the remote board's one app button, opens Closet. While an
- * app is open, the inputs `forApp` gives it leave this state as it is. Play or pause, Voice and
- * volume wait for the phases that define them.
+ * app is open, the inputs `forApp` gives it leave this state as it is. The volume buttons move the
+ * speaker, which this state does not hold (Shell.tsx); Play or pause and Voice do nothing yet.
  */
 export function step(
   state: HomeState,

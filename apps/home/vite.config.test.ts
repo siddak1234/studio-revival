@@ -11,6 +11,7 @@ describe("the home view's build", () => {
   it.each([
     ['studio-font-licenses', 'licenses/Inter-OFL.txt', 'SIL Open Font License'],
     ['studio-data-licenses', 'licenses/ical.js-MPL-2.0.txt', 'Mozilla Public License'],
+    ['studio-home-licenses', 'licenses/uqr-MIT.txt', 'MIT License'],
   ])('ships the licences %s writes', (name, fileName, licence) => {
     const plugin = (config.plugins ?? [])
       .flat()

@@ -2,6 +2,7 @@ package studio.glasshost.dev
 
 import studio.glasshost.DisplayPort
 import studio.glasshost.FeedPort
+import studio.glasshost.PairingPort
 import studio.glasshost.PermissionPort
 import studio.glasshost.PhotoStorePort
 import studio.glasshost.Ports
@@ -120,5 +121,9 @@ class FakePhotoStore : PhotoStorePort {
         kept[id]?.let { it.photo to if (part == PhotoPart.FULL) it.full else it.thumbnail }
 }
 
-fun fakePorts(feed: FeedPort = FakeFeed(), photos: PhotoStorePort = FakePhotoStore()) =
-    Ports(FakePermission(), FakePermission(), FakeDisplay(), FakeStorage(), FakeSpeaker(), feed, photos)
+/** Fake device ports; with no pairing link unless [pairing] gives one, as the mock host without one. */
+fun fakePorts(
+    feed: FeedPort = FakeFeed(),
+    photos: PhotoStorePort = FakePhotoStore(),
+    pairing: PairingPort = PairingPort { null },
+) = Ports(FakePermission(), FakePermission(), FakeDisplay(), FakeStorage(), FakeSpeaker(), feed, photos, pairing)

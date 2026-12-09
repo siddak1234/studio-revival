@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import studio.glasshost.dev.DEV_PAIRING_TOKEN
 import studio.glasshost.dev.DevHostOptions
+import studio.glasshost.dev.REMOTE_DEV_PAGE
 import studio.glasshost.dev.readManifests
 import studio.glasshost.dev.startDevHost
 import java.io.File
@@ -82,10 +83,15 @@ class DevHostTest {
         """{"kind":"hello","protocol":"control","version":1,"pairingToken":"$token"}"""
 
     @Test
-    fun `answers all 19 operations as the mock host does, with the fake device ports`() {
-        manifest("kitchen-sink", listOf("camera", "mic", "display", "storage", "speaker", "settings", "calendar", "photos"))
-        start()
-        ui("kitchen-sink").checkAllOperations("kitchen-sink")
+    fun `answers all 20 operations as the mock host does, with the fake device ports`() {
+        manifest(
+            "kitchen-sink",
+            listOf("camera", "mic", "display", "storage", "speaker", "settings", "calendar", "photos", "pairing"),
+        )
+        val server = start()
+        // Its pairing link opens the remote's dev server, paired with the port /remote is bound to.
+        val link = pairingLink(REMOTE_DEV_PAGE, "ws://127.0.0.1:${server.remotePort}/remote", DEV_PAIRING_TOKEN)
+        ui("kitchen-sink").checkAllOperations("kitchen-sink", link)
     }
 
     @Test

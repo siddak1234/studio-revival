@@ -6,6 +6,7 @@ import type {
   CapabilityRequest,
   CapabilitySuccess,
   Input,
+  PairingStatus,
   Photo,
   PhotoPart,
   SettingKey,
@@ -250,6 +251,14 @@ export class CapabilityClient {
     /** Sends a photo to every paired phone remote; resolves with how many it went to. */
     send: async (id: string): Promise<number> =>
       (await this.call({ capability: 'photos', op: 'send', args: { id } })).phones,
+  }
+
+  /**
+   * How a phone pairs with the mirror (glass.schema.json, PairingStatus): the link the mirror's QR
+   * code carries, and how many phone remotes are paired. The `pairing` event tells of each change.
+   */
+  readonly pairing = {
+    status: (): Promise<PairingStatus> => this.call({ capability: 'pairing', op: 'status' }),
   }
 
   readonly speaker = {

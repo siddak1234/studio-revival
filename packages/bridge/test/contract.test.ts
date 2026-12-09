@@ -56,6 +56,10 @@ const results: Record<string, unknown> = {
     height: 1440,
   },
   'photos.send': { phones: 1 },
+  'pairing.status': {
+    link: 'http://192.168.1.20:7070/?mirror=ws%3A%2F%2F192.168.1.20%3A7071%2Fremote&token=x',
+    phones: 0,
+  },
 }
 
 /** A photo kept on the mirror, as the contract writes one. */
@@ -164,6 +168,9 @@ describe('glass.schema.json', () => {
       args: { id: '1' },
     },
     { kind: 'event', topic: 'photos', data: kept },
+    { kind: 'request', id: '15', app: 'home', capability: 'pairing', op: 'status' },
+    response('pairing.status'),
+    { kind: 'event', topic: 'pairing', data: { link: null, phones: 1 } },
   ])('accepts capability message %#', (message) => {
     expect(isCapability(message), JSON.stringify(isCapability.errors)).toBe(true)
   })
@@ -295,6 +302,18 @@ describe('glass.schema.json', () => {
       'an unknown part',
     ],
     [{ kind: 'event', topic: 'photos', data: { ...kept, source: 'cloud' } }, 'an unknown source'],
+    [
+      { kind: 'event', topic: 'pairing', data: { link: null, phones: -1 } },
+      'a negative phone count',
+    ],
+    [
+      { ...response('pairing.status'), result: { link: 'x'.repeat(2049), phones: 0 } },
+      'a link past 2,048 characters',
+    ],
+    [
+      { kind: 'request', id: '16', app: 'home', capability: 'pairing', op: 'status', args: {} },
+      'arguments pairing.status does not take',
+    ],
     [
       {
         kind: 'response',

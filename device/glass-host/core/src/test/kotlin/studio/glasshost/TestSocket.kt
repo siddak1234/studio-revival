@@ -245,12 +245,13 @@ fun failureCode(id: String, message: JsonObject): String {
 }
 
 /**
- * Sends the contract's 19 operations on [this] socket, which said hello as [app], an app whose
+ * Sends the contract's 20 operations on [this] socket, which said hello as [app], an app whose
  * manifest lists every capability, in the order of mock-host.test.ts's scenario, and checks each
  * answer, and the events among them, against what the mock host answers with its device as it starts:
- * with no calendar link set, so calendar.feed answers unavailable and nothing is fetched.
+ * with no calendar link set, so calendar.feed answers unavailable and nothing is fetched, no phone
+ * paired, and the pairing [link] the host gives, the mock's none.
  */
-fun TestSocket.checkAllOperations(app: String) {
+fun TestSocket.checkAllOperations(app: String, link: String? = null) {
     val prompt = """{"available":true,"permission":"prompt"}"""
     val granted = """{"available":true,"permission":"granted"}"""
     // Each operation, its arguments and its result, in the mock scenario's order.
@@ -311,6 +312,7 @@ fun TestSocket.checkAllOperations(app: String) {
         """{"id":"1","part":"thumbnail","data":"${Base64.encode(thumbnail)}"}""",
     )
     call("photos.send", """{"id":"1"}""", """{"phones":0}""")
+    call("pairing.status", null, """{"link":${JsonPrimitive(link)},"phones":0}""")
     assertEquals(
         listOf(
             event("camera", granted),

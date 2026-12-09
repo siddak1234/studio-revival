@@ -553,6 +553,35 @@ data class UploadPart(
     }
 }
 
+/** How a phone pairs with the mirror, and how many are paired. */
+data class PairingStatus(
+    /** What the mirror's QR code carries (decision 13): the address of the remote's page, which the mirror serves on the home network, with the mirror's /remote address and its pairing token in its query. null while the mirror has no address on the home network. */
+    val link: String?,
+    /** How many phone remotes are paired now: welcomed, and still connected. */
+    val phones: Int,
+) {
+    init {
+        if (link != null) checkString(link, "/link", maxLength = 2048)
+        checkInteger(phones, "/phones", minimum = 0, maximum = 1000)
+    }
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("link", link)
+        put("phones", phones)
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PairingStatus {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "link", "phones")
+            return PairingStatus(
+                link = o.field(at, "link").stringOrNull("$at/link")?.let { checkString(it, "$at/link", maxLength = 2048) },
+                phones = checkInteger(o.field(at, "phones").integer("$at/phones"), "$at/phones", minimum = 0, maximum = 1000),
+            )
+        }
+    }
+}
+
 /** The first message on a socket. It names the one app that socket speaks for; the page says which app it is, and with one web bundle (decision 14) the host cannot check that claim. The host answers welcome, or CapabilityDenied when it cannot accept the hello, and closes a socket that says hello again, whatever that hello holds. */
 data class CapabilityHello(
     val app: String,
@@ -653,6 +682,7 @@ sealed interface CapabilityRequest : CapabilityMessage {
                 listOf(JsonPrimitive("photos"), JsonPrimitive("put")) -> PhotosPutRequest.fromJson(o, at)
                 listOf(JsonPrimitive("photos"), JsonPrimitive("finish")) -> PhotosFinishRequest.fromJson(o, at)
                 listOf(JsonPrimitive("photos"), JsonPrimitive("send")) -> PhotosSendRequest.fromJson(o, at)
+                listOf(JsonPrimitive("pairing"), JsonPrimitive("status")) -> PairingStatusRequest.fromJson(o, at)
                 else -> throw ContractViolation(at, "must match exactly one schema in oneOf")
             }
         }
@@ -1536,6 +1566,42 @@ data class PhotosSendRequestArgs(
     }
 }
 
+data class PairingStatusRequest(
+    override val id: String,
+    override val app: String,
+) : CapabilityRequest {
+    override val kind: String get() = "request"
+    override val capability: String get() = "pairing"
+    override val op: String get() = "status"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+        checkString(app, "/app", maxLength = 64, pattern = APP_ID_PATTERN)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "request")
+        put("id", id)
+        put("app", app)
+        put("capability", "pairing")
+        put("op", "status")
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PairingStatusRequest {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "app", "capability", "op")
+            o.constant(at, "kind", JsonPrimitive("request"))
+            o.constant(at, "capability", JsonPrimitive("pairing"))
+            o.constant(at, "op", JsonPrimitive("status"))
+            return PairingStatusRequest(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                app = checkString(o.field(at, "app").string("$at/app"), "$at/app", maxLength = 64, pattern = APP_ID_PATTERN),
+            )
+        }
+    }
+}
+
 sealed interface CapabilityResponse : CapabilityMessage {
     val id: String
     val ok: Boolean
@@ -1580,6 +1646,7 @@ sealed interface CapabilitySuccess : CapabilityResponse {
                 listOf(JsonPrimitive("photos"), JsonPrimitive("put")) -> PhotosPutResponse.fromJson(o, at)
                 listOf(JsonPrimitive("photos"), JsonPrimitive("finish")) -> PhotosFinishResponse.fromJson(o, at)
                 listOf(JsonPrimitive("photos"), JsonPrimitive("send")) -> PhotosSendResponse.fromJson(o, at)
+                listOf(JsonPrimitive("pairing"), JsonPrimitive("status")) -> PairingStatusResponse.fromJson(o, at)
                 else -> throw ContractViolation(at, "must match exactly one schema in oneOf")
             }
         }
@@ -2308,6 +2375,44 @@ data class PhotosSendResponse(
     }
 }
 
+data class PairingStatusResponse(
+    override val id: String,
+    val result: PairingStatus,
+) : CapabilitySuccess {
+    override val kind: String get() = "response"
+    override val ok: Boolean get() = true
+    override val capability: String get() = "pairing"
+    override val op: String get() = "status"
+
+    init {
+        checkString(id, "/id", minLength = 1, maxLength = 64)
+    }
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "response")
+        put("id", id)
+        put("ok", true)
+        put("capability", "pairing")
+        put("op", "status")
+        put("result", result.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PairingStatusResponse {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "id", "ok", "capability", "op", "result")
+            o.constant(at, "kind", JsonPrimitive("response"))
+            o.constant(at, "ok", JsonPrimitive(true))
+            o.constant(at, "capability", JsonPrimitive("pairing"))
+            o.constant(at, "op", JsonPrimitive("status"))
+            return PairingStatusResponse(
+                id = checkString(o.field(at, "id").string("$at/id"), "$at/id", minLength = 1, maxLength = 64),
+                result = PairingStatus.fromJson(o.field(at, "result"), "$at/result"),
+            )
+        }
+    }
+}
+
 data class CapabilityFailure(
     override val id: String,
     val error: CapabilityFailureError,
@@ -2399,6 +2504,7 @@ sealed interface CapabilityEvent : CapabilityMessage {
                 JsonPrimitive("speaker") -> SpeakerEvent.fromJson(o, at)
                 JsonPrimitive("settings") -> SettingsEvent.fromJson(o, at)
                 JsonPrimitive("photos") -> PhotosEvent.fromJson(o, at)
+                JsonPrimitive("pairing") -> PairingEvent.fromJson(o, at)
                 else -> throw ContractViolation(at, "must match exactly one schema in oneOf")
             }
         }
@@ -2578,6 +2684,32 @@ data class PhotosEvent(
             o.constant(at, "topic", JsonPrimitive("photos"))
             return PhotosEvent(
                 data = Photo.fromJson(o.field(at, "data"), "$at/data"),
+            )
+        }
+    }
+}
+
+/** Sent when a phone remote pairs or leaves, and when the mirror's link changes. */
+data class PairingEvent(
+    val data: PairingStatus,
+) : CapabilityEvent {
+    override val kind: String get() = "event"
+    override val topic: String get() = "pairing"
+
+    override fun toJson(): JsonObject = buildJsonObject {
+        put("kind", "event")
+        put("topic", "pairing")
+        put("data", data.toJson())
+    }
+
+    companion object {
+        fun fromJson(element: JsonElement, at: String = ""): PairingEvent {
+            val o = element.objectAt(at)
+            o.onlyKeys(at, "kind", "topic", "data")
+            o.constant(at, "kind", JsonPrimitive("event"))
+            o.constant(at, "topic", JsonPrimitive("pairing"))
+            return PairingEvent(
+                data = PairingStatus.fromJson(o.field(at, "data"), "$at/data"),
             )
         }
     }

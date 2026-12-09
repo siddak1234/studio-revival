@@ -80,6 +80,11 @@ export interface MockHostOptions {
   manifests: () => readonly AppManifest[]
   pairingToken: string
   /**
+   * The link the mirror's QR code carries (pairing.status): the preview gives the address of the
+   * remote's dev server, paired with this host; none, null.
+   */
+  pairingLink?: string | null
+  /**
    * Fetches a calendar feed's text for calendar.feed, refusing one past `limit` characters, as
    * glass-host's FeedPort does: fetchFeed below, unless a test gives its own.
    */
@@ -186,6 +191,8 @@ export function createMockHost(options: MockHostOptions) {
   const photos = createPhotoStore()
   /** The remote sockets that have been welcomed: where photos.send sends a photo. */
   const remotes = new Set<Connection>()
+  /** How a phone pairs, and how many are paired (pairing.status and the pairing event). */
+  const pairingStatus = () => ({ link: options.pairingLink ?? null, phones: remotes.size })
   let volume = 0.5
   let keepAwake = false
 
@@ -194,6 +201,8 @@ export function createMockHost(options: MockHostOptions) {
       if (event.topic === 'control' || allowed.has(event.topic)) ui.send(event)
     }
   }
+  /** Tells the apps that list pairing that a phone paired or left. */
+  const pairingChanged = () => broadcast({ kind: 'event', topic: 'pairing', data: pairingStatus() })
 
   function handle(request: CapabilityRequest): CapabilitySuccess {
     switch (request.capability) {
@@ -248,6 +257,8 @@ export function createMockHost(options: MockHostOptions) {
       case 'photos':
         // Answered by the socket's session, whose uploads they are (see connectUi).
         throw new Error('photos are answered by the socket')
+      case 'pairing':
+        return answer(request, pairingStatus())
     }
   }
 
@@ -409,7 +420,7 @@ export function createMockHost(options: MockHostOptions) {
       const end = () => {
         ended = true
         upload = null
-        remotes.delete(connection)
+        if (remotes.delete(connection)) pairingChanged()
         connection.close()
       }
       const refuse = (reason: ControlDeniedReason) => {
@@ -475,6 +486,7 @@ export function createMockHost(options: MockHostOptions) {
             paired = true
             remotes.add(connection)
             connection.send({ kind: 'welcome', version: 1 })
+            pairingChanged()
             return
           }
           const fromRemote = ['input', 'setting', 'photoBegin', 'photoPut', 'photoFinish']
@@ -501,7 +513,7 @@ export function createMockHost(options: MockHostOptions) {
         close() {
           ended = true
           upload = null
-          remotes.delete(connection)
+          if (remotes.delete(connection)) pairingChanged()
         },
       }
     },

@@ -2,5 +2,5 @@
   "id": "home",
   "label": "Home view",
   "shell": true,
-  "capabilities": []
+  "capabilities": ["pairing", "speaker"]
 }

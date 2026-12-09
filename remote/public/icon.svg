@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Studio Mirror</title>
+  <!-- Studio Mirror's remote: a standing mirror, with the light across its glass. Drawn for this
+       project; full-bleed, with the mirror inside the centre 80% a phone may mask the icon to. -->
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".26" />
+      <stop offset="1" stop-color="#fff" stop-opacity=".04" />
+    </linearGradient>
+    <clipPath id="pane">
+      <rect x="170" y="96" width="172" height="320" rx="86" />
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" fill="#000" />
+  <rect x="170" y="96" width="172" height="320" rx="86" fill="url(#glass)" />
+  <g clip-path="url(#pane)" stroke="#fff" stroke-linecap="round">
+    <path d="M150 262 284 128" stroke-width="16" stroke-opacity=".55" />
+    <path d="M168 314 330 152" stroke-width="10" stroke-opacity=".3" />
+  </g>
+  <rect x="170" y="96" width="172" height="320" rx="86" fill="none" stroke="#fff" stroke-width="14" />
+</svg>

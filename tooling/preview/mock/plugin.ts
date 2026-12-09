@@ -1,9 +1,10 @@
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { fileURLToPath } from 'node:url'
-import { MESSAGE_LIMITS } from '@studio/bridge'
+import { MESSAGE_LIMITS, pairingLink } from '@studio/bridge'
 import type { AppManifest } from '@studio/config/app-manifest'
 import { discoverApps } from '@studio/config/app-registry'
+import { devPorts } from '@studio/config/dev-ports'
 import { defaultAllowedOrigins, type Plugin } from 'vite'
 import { WebSocket, WebSocketServer } from 'ws'
 import { DEV_PAIRING_TOKEN } from '../shared.ts'
@@ -142,6 +143,12 @@ export function mockHost(): Plugin {
       const host = createMockHost({
         manifests: manifestsFrom(appsDir, log),
         pairingToken: DEV_PAIRING_TOKEN,
+        // The remote's dev server, paired with this host, as a phone opens it from the QR code.
+        pairingLink: pairingLink(
+          `http://localhost:${devPorts.remote}/`,
+          `ws://localhost:${devPorts.preview}/remote`,
+          DEV_PAIRING_TOKEN,
+        ),
       })
       if (server.httpServer) serveMockHost(server.httpServer, host, log)
     },

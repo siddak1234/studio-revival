@@ -49,6 +49,10 @@ import studio.glasshost.contract.MicRequestRequest
 import studio.glasshost.contract.MicRequestResponse
 import studio.glasshost.contract.MicStatusRequest
 import studio.glasshost.contract.MicStatusResponse
+import studio.glasshost.contract.PairingEvent
+import studio.glasshost.contract.PairingStatus
+import studio.glasshost.contract.PairingStatusRequest
+import studio.glasshost.contract.PairingStatusResponse
 import studio.glasshost.contract.Photo
 import studio.glasshost.contract.PhotoData
 import studio.glasshost.contract.PhotoList
@@ -142,6 +146,18 @@ class GlassHost(
             if (event.topic == "control" || event.topic in allowed) ui.connection.send(event)
         }
     }
+
+    /** How a phone pairs, and how many are paired (pairing.status and PairingEvent). */
+    private fun pairingStatus() = PairingStatus(ports.pairing.link(), remotes.size)
+
+    /** Tells the UIs that list pairing that a phone paired or left, or that the link changed. */
+    private fun pairingChanged() = broadcast(PairingEvent(pairingStatus()))
+
+    /**
+     * Tells the UIs that list pairing that the link [Ports.pairing] gives has changed, as when the
+     * mirror's address on the home network does. Call it on the host's thread: [GlassServer.onHostThread].
+     */
+    fun linkChanged() = pairingChanged()
 
     /**
      * Keeps a whole upload's photo, from either path, and tells the UIs that list photos. Refuses
@@ -358,6 +374,7 @@ class GlassHost(
         }
         is SettingsGetRequest ->
             SettingsGetResponse(request.id, Setting(request.args.key, ports.storage.get(SETTINGS, request.args.key.json)))
+        is PairingStatusRequest -> PairingStatusResponse(request.id, pairingStatus())
         is CalendarFeedRequest -> error("calendar.feed is answered apart, when its feed arrives")
         is PhotosListRequest, is PhotosGetRequest, is PhotosBeginRequest, is PhotosPutRequest,
         is PhotosFinishRequest, is PhotosSendRequest,
@@ -392,6 +409,7 @@ class GlassHost(
                     paired = true
                     remotes.add(this)
                     connection.send(Welcome)
+                    pairingChanged()
                 }
                 // Input before a welcome is refused, and the socket kept open.
                 is ControlInputMessage ->
@@ -419,7 +437,7 @@ class GlassHost(
         override fun close() {
             closed = true
             upload = null
-            remotes.remove(this)
+            if (remotes.remove(this)) pairingChanged()
         }
 
         /** Takes a step of a photo upload from the phone; answers its end, or its first fault. */
@@ -472,7 +490,7 @@ class GlassHost(
         private fun end() {
             closed = true
             upload = null
-            remotes.remove(this)
+            if (remotes.remove(this)) pairingChanged()
             connection.close()
         }
     }
