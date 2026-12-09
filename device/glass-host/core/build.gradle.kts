@@ -3,6 +3,9 @@ plugins {
     kotlin("jvm") version "2.5.0"
 }
 
+// The coordinates the Android app's build takes the core by (android/settings.gradle.kts).
+group = "studio.glasshost"
+
 kotlin {
     jvmToolchain(17)
 }

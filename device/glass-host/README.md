@@ -4,7 +4,7 @@
 
 What is here is the part that needs neither the Mirror nor an engine: the **engine-independent core**, a Kotlin JVM library. It is the one local WebSocket server of [decision 12](../../docs/plan/README.md#decisions-for-the-owner), serving the Capability API at `/ui` on 127.0.0.1 and the Control protocol at `/remote` on the LAN, with every message typed by Kotlin generated from [`packages/bridge/contracts/glass.schema.json`](../../packages/bridge/contracts/glass.schema.json). It behaves as [`tooling/preview/mock/host.ts`](../../tooling/preview/mock/host.ts), the mock the UI is built against. It also runs on the Mac as a [dev host](#the-dev-host), in place of the mock, and the UI's end-to-end scenarios pass against it as they do against the mock.
 
-Not here yet: the Android module, the bundled engine (GeckoView 144, else 143: [decision 1](../../docs/plan/README.md#decisions-for-the-owner), which lets the Android app start on an Android 6 emulator before the Mirror is connected), the Android code behind each capability, the owner-signed APK and setting the default HOME, which waits for the Mirror.
+Beside it, since 2026-12-08, the **Android app** (`android/`, [below](#the-android-app)): the HOME app that runs the core on the device and shows the home view in GeckoView 144 ([decision 1](../../docs/plan/README.md#decisions-for-the-owner)), built and run on an Android 6 emulator, as decision 1 allows before the Mirror is connected. What waits for the Mirror: the owner's signing key, setting the default HOME on the unit (decision 3), and the measures Phase 2 takes there.
 
 ## Build and test
 
@@ -35,6 +35,28 @@ cd device/glass-host
 
 then open <http://localhost:5174/?ui=ws://127.0.0.1:5176/ui&remote=ws://127.0.0.1:5177/remote>: the preview harness points its glass and its dev remote at the host its query string names ([Phase 2](../../docs/plan/phase-2-glass-host.md#status)). The task adds `--apps` with the repository's `apps` folder. Java-WebSocket logs through `slf4j-api` and the dev host adds no logger, so three SLF4J warnings at start are expected.
 
+## The Android app
+
+The HOME app (plan p. 10), in `android/`: a Gradle build of its own, so that the core's build, and its CI job, need no Android SDK; it takes the core from the build above as `studio.glasshost:core`. It needs the Android SDK, with `ANDROID_HOME` naming it, and the two web bundles built first:
+
+```sh
+pnpm build && pnpm --filter @studio/remote build           # from the repository root
+cd device/glass-host
+./gradlew -p android :app:assembleDebug :app:testDebugUnitTest
+```
+
+On a Mac, an Android 6 emulator stands in for the Mirror (decision 1): `android/scripts/mirror-emulator.sh create` makes it once, Android 6.0 (API 23) on ARM64, which an Apple Mac runs natively, shaped as the Mirror's panel is (1920x1080, landscape as built, mounted portrait), with a 128 MB app heap and an emulated front camera; `start` boots it headless as `emulator-5560`. Then:
+
+```sh
+adb install -r -g android/app/build/outputs/apk/debug/app-debug.apk   # -g grants the camera and mics
+adb shell am start -n studio.glasshost/studio.glasshost.android.MainActivity
+adb logcat -s glass-host GeckoConsole                                  # the host's log and the page's console
+```
+
+To pair a browser on the Mac as the phone: `adb forward tcp:7070 tcp:7070` and `adb forward tcp:7071 tcp:7071`, then open `http://localhost:7070/?mirror=ws%3A%2F%2Flocalhost%3A7071%2Fremote&token=<token>`, the token being the one in the glass's QR code. Android 6's own HOME chooser, "Always", makes the app the default HOME, the sanctioned flow of decision 3, which on the Mirror goes through scrcpy.
+
+Checked on the emulator, 2026-12-08: the home view full-screen at 1080x1920 in portrait, from the host's pages, joined to `/ui` (origin checked); its QR code, which reads back as the host's link; the remote, served by the host on the home network, pairing with the QR code's token, after which the QR code goes; the volume buttons moving Android's media volume; Closet; Camera, with the emulator's front camera through GeckoView; a photo taken, kept on the device's storage; Weather, whose calls reach the GeoJS and National Weather Service servers through GeckoView's own certificates (decision 16); and, as the default HOME, the app back after a reboot (Phase 2's gate, on the emulator: the unit's is still to come).
+
 ## Layout
 
 | Path | What |
@@ -47,6 +69,9 @@ then open <http://localhost:5174/?ui=ws://127.0.0.1:5176/ui&remote=ws://127.0.0.
 | `core/src/main/kotlin/studio/glasshost/` `HttpFeed.kt`, `FileStorage.kt`, `FilePhotoStore.kt`, `Pairing.kt`, `StaticPages.kt`, `Manifests.kt`, `Files.kt` | What the device runs that needs no Android: the calendar feed over HTTP, storage and photos on disk, the pairing link and token and the address on the home network, the page server for the web bundles, and an app manifest's reading (choice 25) |
 | `core/src/devHost/kotlin/studio/glasshost/dev/` | The [dev host](#the-dev-host), not part of `main`: `DevHost.kt`, its `main`, which `./gradlew :core:runDevHost` runs; `RepositoryManifests.kt`, the app manifests read as the mock reads them; `FakePorts.kt`, the device as the mock keeps it, in memory, which the tests use too |
 | `core/src/test/kotlin/studio/glasshost/` | The conformance tests, run against the fake device ports, and `DevHostTest`, the dev host's |
+| `android/app/src/main/kotlin/studio/glasshost/android/` | The Android app: `MirrorApp.kt`, the engine and the host, made once in the app's own process; `MirrorHost.kt`, the core with the device's ports, its listeners and its pages; `DevicePorts.kt`, the ports that need Android; `MainActivity.kt`, the home view in GeckoView |
+| `android/app/build.gradle.kts` | The app's build, which copies the two web bundles and the app manifests into the APK (`web`) |
+| `android/scripts/mirror-emulator.sh` | Makes and starts the Android 6 emulator that stands in for the Mirror |
 
 ## Behaviour
 
@@ -91,6 +116,9 @@ The plan: "The Capability API, Control protocol, and service specs each get conf
 | `org.jruby.joni:joni` (test) | 2.2.6 | ECMA-262 regular expressions for that validator, as JSON Schema specifies; the version it declares |
 | `org.codehaus.mojo:animal-sniffer` (test) | 1.29.2 | Checks compiled classes against an API signature |
 | `com.toasttab.android:gummy-bears-api-23` (test) | 0.16.0 | That signature: Android API 23 plus what D8 backports, without core library desugaring |
+| Android Gradle plugin (`android/`) | 9.5.3 | Builds the app; the latest stable release, which builds Kotlin itself with the Kotlin plugin named beside it, the core's 2.5.0 |
+| `org.mozilla.geckoview:geckoview` (`android/`) | 144.0.20251027123126 | The engine (decision 1): the newest GeckoView that still declares Android 5 and 6 (AND-09, AND-13), all its ABIs, of which the app keeps the two ARM ones; from Mozilla's Maven repository, which the build asks for this group only |
+| `junit:junit` (`android/`, test) | 4.13.2 | The app's JVM tests, as Android's test runner takes them |
 
 **On Android 6 (API 23).** The core uses no AndroidX, whose new releases default to minSdk 24 ([AND-21](../../docs/research/findings.md#and-21)). The runtime jars were checked once against the same API 23 signature; every reference above API 23 is off glass-host's path:
 
@@ -129,12 +157,14 @@ Made where neither the plan, a board, an owner decision nor a contract settles t
 23. **Photos (2026-12-08).** The phone sends photos on `/remote` (ControlPhotoBegin, Put, Finish, answered with ControlPhotoSaved or ControlPhotoRefused), and an app on `/ui` (photos.begin, put, finish); photos.list and get read them, and photos.send sends one to every paired remote (ControlPhoto). Whoever sends a photo makes both its JPEGs, the full picture and a square thumbnail (`@studio/media`'s `encodePhoto`), so no host decodes images. The upload rules are the mock's, word for word (`Uploads.kt`, `tooling/preview/mock/photos.ts`): one upload open on a socket; each piece whole, canonical base64, starting where the last ended and within the size the upload opened with; the end once both JPEGs are whole and each starts FF D8 FF; at most 10,000 photos. A piece must re-encode to itself, so both hosts read one alike whatever their decoders forgive. The core holds an open upload in memory, up to 6 MiB and 128 KiB, one per socket, and hands the whole photo to `PhotoStorePort`; base64 is Kotlin's own (`kotlin.io.encoding.Base64`, stable since 2.2), as `java.util.Base64` needs Android 8 (API 26). The dev host keeps photos in memory, ids 1, 2, 3 and on as the mock gives them, so they are gone when it stops; the Android module's port, on the device's storage, is Phase 2's. The contract's first array, `PhotoList.photos`, needed the generator to read `items` and `maxItems` (a list of one object type, which must name its bound), and base64's and a timestamp's patterns needed `+`, `/`, `=` and `:` in its portable subset.
 24. **Pairing (2026-12-08).** `pairing.status` answers how a phone pairs: the link the mirror's QR code carries and how many phone remotes are paired, welcomed and still connected. A `PairingEvent` tells the UIs that list pairing of each phone that pairs or leaves, in the mock's order: after the welcome, and when the socket closes or the host ends it. The link comes from `PairingPort`, read at each answer and event; `linkChanged()` tells the UIs when it changes, as when the mirror's address on the home network does, and its caller runs it on the host's thread (`GlassServer.onHostThread`, public for this). `pairingLink` (`Pairing.kt`) writes the link as packages/bridge's `pairingLink` does, the remote's page with `mirror` and `token` in its query, from one table both test (`packages/bridge/test/pairing-links.json`). The dev host's link opens the remote's dev server (`REMOTE_DEV_PAGE`, devPorts.remote) paired with its own `/remote`; the fakes give none, as the mock without one does.
 25. **What the device needs from the core (2026-12-08).** The parts of the device that need no Android are in `main`, so they run, and are tested, on the Mac, and the API-level test holds them to Android 6: `HttpFeed`, moved from the dev host, fetches the calendar feed on the device too; `FileStorage` keeps each app's keys in a JSON file of its own, since a key may be `..`, and `FilePhotoStore` keeps each photo as its two JPEGs and a record written last, both writing a file whole or not at all (written beside it, synced, renamed over it); `PairingToken` makes the pairing token once, 16 random bytes in unpadded base64url, keeps it among the host's settings so a phone's saved link pairs again after a restart, and compares it in constant time; `homeAddress` picks the mirror's address on the home network for the link, a private IPv4 address and Wi-Fi's first; `StaticPages` serves the web bundles over plain HTTP, GET and HEAD only, nothing outside the bundle, nothing cached, and closes each connection gently, so a client reads its answer before the close; and `parseManifest` reads an app manifest as the dev host does, from the copies the APK will carry. With the page server's origin known, `/ui` checks it (`uiOrigin`): the bundle's pages come from `http://127.0.0.1:<port>`, and no other page, nor a name rebound to 127.0.0.1, can join as an app.
+26. **The Android app (2026-12-08).** A build of its own (`android/`), taking the core by its coordinates, so the core's build needs no Android SDK; CI builds the app in a job of its own. GeckoView 144's all-ABI artifact, of which the APK keeps `armeabi-v7a` and `arm64-v8a`, as the unit's ABI is read in Phase 1 (AND-15): the debug APK is about 300 MB until then. `targetSdk` 36, as a target changes behaviour only on an Android as new, so on Android 6 the app behaves as an Android 6 app. The camera and the mics are granted at install (`adb install -g`), as the glass has no touch to answer Android's question: the host never asks, reports one not granted as `denied`, and GeckoView gets only what Android has granted, for the home view's pages only. The host and the engine are made once, in the app's own process (GeckoView's content processes make the Application too). Four fixed ports, so a phone's saved link outlives a restart: the remote's pages on 7070 and `/remote` on 7071, on every address the device has (the home network's, whichever it is), and `/ui` on 7072 and the home view's pages on 7073, on 127.0.0.1, where `/ui` takes only those pages' origin (choice 25). The link the QR code carries names the address `homeAddress` finds, and a change of network tells the UIs (`linkChanged`). The activity: portrait, which Android turns the panel to (plan p. 11: "rotate in the host"; which way round is the unit's to say), full screen, no reload on a change of configuration, Android's back key left to Android, as the Mirror has none. GeckoView follows no link away from the home view's pages, lets them play sound without a tap (the glass is never tapped), and opens the home view again when its content crashes or is ended. No backup of the app's data. Keep-awake keeps the window on as the UI asks. The release build is signed with the owner's key when `~/.gradle/gradle.properties` names it (`glassHostKeystore`, its password, alias and key password), else left unsigned. Lint: GeckoView's copy of ExoPlayer can post notifications, which Android 13 gates and Android 6 does not, so that check is off, as is ChromeOS's ABI check. The launcher icon is the remote's own, copied by the build.
 
 ## Left open
 
 Each needs the Mirror, a later phase or the owner, and is not decided here:
 
-- Building in the engine (decision 1: GeckoView 144, else 143), the Android module and the Android code behind each port; where the app manifests come from on the device.
-- The ports `/ui` and `/remote` listen on, and the LAN interface for `/remote` (Phase 3: "bind the control channel to the trusted LAN", p. 18).
+- Whether GeckoView 144 runs on the unit, else 143 (decision 1), which Phase 2 measures there; and which of the two ARM ABIs the unit runs, so the app can carry only it (choice 26).
+- The owner's signing key, which the release build takes from outside the repository (choice 26).
+- Whether another program on the Mirror holds one of the app's ports, 7070 to 7073, and whether `/remote` and the remote's pages, now on every address the device has, should take only Wi-Fi's (choice 26; Phase 3: "bind the control channel to the trusted LAN", p. 18).
 - TLS for `/remote` ([decision 13](../../docs/plan/README.md#decisions-for-the-owner)).
 - Memory on the Mirror's 128 MB app heap ([DEV-25](../../docs/research/findings.md#dev-25)): the message limits (choice 11) bound what one socket can make glass-host hold, not how many sockets a listener accepts.

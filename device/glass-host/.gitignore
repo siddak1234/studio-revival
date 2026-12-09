@@ -2,3 +2,6 @@
 .gradle/
 .kotlin/
 build/
+
+# The Android SDK's place on this Mac, which Android Studio writes; the build reads ANDROID_HOME.
+local.properties
