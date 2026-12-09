@@ -19,7 +19,7 @@ class ContractViolation(val path: String, val reason: String) :
 
 private val APP_ID_PATTERN = Regex("^[a-z][a-z0-9-]*\$")
 private val STORAGE_KEY_PATTERN = Regex("^[A-Za-z0-9._-]{1,128}\$")
-private val TIMESTAMP_PATTERN = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}[:][0-9]{2}[:][0-9]{2}Z\$")
+private val TIMESTAMP_PATTERN = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\$")
 private val PHOTO_ID_PATTERN = Regex("^[A-Za-z0-9_-]{1,64}\$")
 private val PHOTO_DATA_DATA_PATTERN = Regex("^[A-Za-z0-9+/]*={0,2}\$")
 

@@ -144,6 +144,15 @@ describe('gen-kotlin', () => {
     expect(() => generateKotlin(unanchored)).toThrow(/pattern/)
   })
 
+  it.each(['^[:]$', '^[:a]$', '^[.a]$', '^[=a]$'])(
+    "stops on %s, a class Android's regular expressions, ICU's, read as a POSIX class",
+    (pattern) => {
+      expect(() => generateKotlin(schema({ A: objectWith({ type: 'string', pattern }) }))).toThrow(
+        /pattern/,
+      )
+    },
+  )
+
   it('reads a bounded list of objects item by item, and checks its bound when one is made', () => {
     const item = { ...objectWith({ type: 'string' }), title: 'Item' }
     const list = { type: 'array', items: { $ref: '#/$defs/Item' }, maxItems: 3 }
@@ -174,7 +183,7 @@ describe('gen-kotlin', () => {
     const base64 = schema({ A: objectWith({ type: 'string', pattern: '^[A-Za-z0-9+/]*={0,2}$' }) })
     // Kotlin's strings take $ as a template, so the generator writes it as \$.
     expect(generateKotlin(base64)).toContain('Regex("^[A-Za-z0-9+/]*={0,2}\\$")')
-    const time = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}[:][0-9]{2}[:][0-9]{2}Z$'
+    const time = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
     expect(generateKotlin(schema({ A: objectWith({ type: 'string', pattern: time }) }))).toContain(
       `Regex("${time.replace('$', '\\$')}")`,
     )

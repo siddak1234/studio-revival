@@ -112,10 +112,12 @@ const KOTLIN_KEYWORDS = new Set(
 )
 // Only these regular expressions are copied into Kotlin: anchored, no alternation, literal
 // characters and ASCII classes with quantifiers. They mean the same in ECMA-262 (which JSON Schema
-// and ajv use) and in java.util.regex, so Kotlin's full match gives JSON Schema's answer. Inside a
-// class, `+`, `/`, `=` and `:` are literal in both, as base64's alphabet and a timestamp need; so is
-// a bare `=`.
-const ATOM = String.raw`(?:\[[A-Za-z0-9._+/=:-]+\]|[A-Za-z0-9_=-])`
+// and ajv use), in the JVM's java.util.regex and in Android's, which is ICU's, so Kotlin's full
+// match gives JSON Schema's answer on the Mac and on the Mirror. Inside a class, `+`, `/`, `=`, `.`
+// and `:` are literal in all three, as base64's alphabet needs, but a class may not open with `:`,
+// `.` or `=`: ICU reads `[:` as a POSIX class (`[:alpha:]`), and Android 6 throws on `[:]` as the
+// generated class loads. Outside a class, `:` and `=` are literal, as a timestamp needs.
+const ATOM = String.raw`(?:\[(?![:.=])[A-Za-z0-9._+/=:-]+\]|[A-Za-z0-9_=:-])`
 const QUANTIFIER = String.raw`(?:[*+?]|\{[0-9]+(?:,[0-9]*)?\})`
 const PORTABLE_PATTERN = new RegExp(String.raw`^\^(?:${ATOM}${QUANTIFIER}?)+\$$`)
 
