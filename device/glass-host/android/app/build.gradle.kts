@@ -7,13 +7,23 @@ plugins {
 /** The repository's root, whose web bundles and app manifests the app carries. */
 val repository: File = rootDir.resolve("../../..").canonicalFile
 
+/**
+ * The GeckoView build the app carries (decision 1): 144, or 143 if 144 fails on the Mirror, chosen
+ * with `-PglassHostGeckoView=143` or that line in ~/.gradle/gradle.properties.
+ */
+val geckoViewBuilds = mapOf("144" to "144.0.20251027123126", "143" to "143.0.20251003115653")
+val geckoViewLine: String = providers.gradleProperty("glassHostGeckoView").getOrElse("144")
+val geckoView: String = checkNotNull(geckoViewBuilds[geckoViewLine]) {
+    "glassHostGeckoView is \"$geckoViewLine\"; it must be one of ${geckoViewBuilds.keys}"
+}
+
 android {
     namespace = "studio.glasshost.android"
     compileSdk = 36
 
     defaultConfig {
         applicationId = "studio.glasshost"
-        // Android 6, the Mirror's (Phase 1). GeckoView 144 declares Android 5 (AND-09, AND-13).
+        // Android 6, the Mirror's (Phase 1). GeckoView 144 and 143 declare Android 5 (AND-09, AND-13).
         minSdk = 23
         // A target only changes behaviour on an Android at least as new, so on the Mirror's Android 6
         // the app behaves as an Android 6 app whatever this is.
@@ -132,6 +142,6 @@ androidComponents {
 
 dependencies {
     implementation("studio.glasshost:core")
-    implementation("org.mozilla.geckoview:geckoview:144.0.20251027123126")
+    implementation("org.mozilla.geckoview:geckoview:$geckoView")
     testImplementation("junit:junit:4.13.2")
 }

@@ -1,8 +1,14 @@
 #!/bin/sh
 # The Mirror's stand-in on a Mac (decision 1: the Android app may start on an Android 6 emulator
 # before the Mirror is connected): Android 6.0 (API 23) on ARM64, which an Apple Mac runs natively,
-# shaped as the Mirror's panel is: 1920x1080, landscape as built and mounted portrait, which the host
-# rotates; a 128 MB app heap (DEV-25); and a front camera, emulated, but no back one.
+# shaped as a Mirror reports itself: a 1920x1080 panel, landscape as built and mounted portrait,
+# which the host rotates, at 240 dpi (DEV-26); 1 GB of RAM and a 128 MB app heap (DEV-25); and a
+# front camera, emulated, but no back one.
+#
+# The emulator raises the AVD's vm.heapSize, the heap of apps that ask for a large one, to its own
+# minimum (256 MB at this size), so the AVD sets none. The heap an ordinary app gets, as this one
+# does, is dalvik.vm.heapgrowthlimit, which `start` sets at boot, before the process apps are forked
+# from (zygote) starts: on 2026-12-09 the app's stack dump (kill -3) read "Max memory 128MB".
 #
 #   ANDROID_HOME=<the SDK> scripts/mirror-emulator.sh create   # once: the system image and the AVD
 #   ANDROID_HOME=<the SDK> scripts/mirror-emulator.sh start    # boots it headless, as emulator-5560
@@ -24,9 +30,8 @@ create)
     cat <<'KEYS'
 hw.lcd.width=1920
 hw.lcd.height=1080
-hw.lcd.density=160
-hw.ramSize=2048
-vm.heapSize=128
+hw.lcd.density=240
+hw.ramSize=1024
 hw.camera.front=emulated
 hw.camera.back=none
 hw.keyboard=yes
@@ -42,7 +47,8 @@ KEYS
   ;;
 start)
   "$ANDROID_HOME/emulator/emulator" -avd "$NAME" -no-window -no-audio -no-boot-anim \
-    -gpu swiftshader_indirect -no-snapshot -port "$PORT" >/dev/null 2>&1 &
+    -gpu swiftshader_indirect -no-snapshot -port "$PORT" -prop dalvik.vm.heapgrowthlimit=128m \
+    >/dev/null 2>&1 &
   export ANDROID_SERIAL="emulator-$PORT"
   adb wait-for-device
   until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
