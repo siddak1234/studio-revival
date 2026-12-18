@@ -54,6 +54,10 @@ Rules: "The receiver stays its own installed app; none of its GPL code is copied
 
 "If all five pass, the home view gains one tile that opens the receiver, through one new capability in glass-host; nothing else in the plan moves. If any fails, the route is dropped" (p. 18).
 
+## Status
+
+*2026-12-09:* the owner approved running the test. Nothing of it is done: it runs after Phase 1's gate, and the Apple device is not picked yet ("Your pick, before the test", p. 2).
+
 ## Risks the plan lists for this test
 
 From the risks list (p. 24):

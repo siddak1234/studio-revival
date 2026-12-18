@@ -180,7 +180,8 @@ Made where neither the plan, a board, an owner decision nor a contract settles t
 Each needs the Mirror, a later phase or the owner, and is not decided here:
 
 - Whether GeckoView 144 runs on the unit, else 143 (decision 1, built with `-PglassHostGeckoView=143`, choice 27), which Phase 2 measures there; and which of the two ARM ABIs the unit runs, so the app can carry only it (choice 26).
-- The owner's signing key, which the release build takes from outside the repository (choice 26).
+- The owner's signing key, which the release build takes from outside the repository (choice 26). Not made yet (2026-12-17); it is needed before the first install on the Mirror that is kept, as a change of key later means uninstalling, which erases the app's data.
+- The pairing token in the log: when it starts, the app logs the remote's link with its token (`MirrorHost.kt`, "listening"). On Android 6 only adb, and apps Android grants the READ_LOGS permission (its own system apps, or one granted it over adb), can read another app's log. Whether to leave the token out is the owner's to say.
 - Whether another program on the Mirror holds one of the app's ports, 7070 to 7073, and whether `/remote` and the remote's pages, now on every address the device has, should take only Wi-Fi's (choice 26; Phase 3: "bind the control channel to the trusted LAN", p. 18).
 - TLS for `/remote` ([decision 13](../../docs/plan/README.md#decisions-for-the-owner)).
 - Memory on the Mirror, 1 GB of RAM and a 128 MB app heap ([DEV-25](../../docs/research/findings.md#dev-25)). On the emulator shaped so, the Java heap stays under 7 MB and the app's whole footprint is 325 to 386 MB (the Android app, above); the unit's figures are Phase 2's. The message limits (choice 11) bound what one socket can make glass-host hold, not how many sockets a listener accepts.
