@@ -11,7 +11,7 @@
 
 The roadmap figure words this phase "Opt-in cloud render of one captured frame; bring-to-me and order actions" (p. 20). The rules every board follows are in [Rules every section follows](README.md#rules-every-section-follows).
 
-**Owner decision, 2026-12-08:** the photoreal render (items 1 to 3) moves to the try-on phase, planned later ([README](README.md#sections)). With no store yet, Order and Bring It to Me send the item's link to the phone (decision 21).
+**Owner decision, 2026-12-08:** the photoreal render (items 1 to 3) moves to the try-on phase, planned later ([README](README.md#sections)). With no store yet, Order and Bring It to Me send the item's link to the phone (decision 21). *Status 2026-12-17:* not built: the board's items carry no link (`apps/closet/src/board.ts`), so what each item's link is waits on the owner.
 
 ## Mac side (no device)
 

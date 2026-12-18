@@ -32,8 +32,9 @@
 
 *2026-12-08:* ready on the Mac; waiting on the Mirror.
 
-- **Done without the unit.** adb and fastboot (Homebrew `android-platform-tools`) and scrcpy 5.0.1 are installed. lulu-mirror-software-only, at commit `efddcbd` (2026-10-20), was read before running it: at that commit `doctor` checks only the Mac, and `devices`, `inspect` and `verify` only read. Its `doctor` reports this Mac ready for inspection. `device/provisioning/readout.py` reads what `inspect` and `verify` do not; it is tested against a fake adb. The steps, in order: [device/provisioning/README.md](../../device/provisioning/README.md).
-- **Waiting on the owner.** The back label's FCC ID; the Mirror on micro-USB; whether the "Allow USB debugging?" dialog appears on the glass. If it does not, Phase 1 stops at [decision 2](README.md#decisions-for-the-owner).
+- **Done without the unit.** adb and fastboot (Homebrew `android-platform-tools`) and scrcpy 5.0.1 are installed. lulu-mirror-software-only, at commit `efddcbd` (2026-10-20), was read before running it: at that commit `doctor` checks only the Mac, and `devices`, `inspect` and `verify` only read. Its `doctor` reports this Mac ready for inspection. `device/provisioning/readout.py` reads what `inspect` and `verify` do not; it is tested against a fake adb. The steps, in order: [device/provisioning/README.md](../../device/provisioning/README.md). *2026-12-09:* checked again, from a fresh clone at the same commit, still the project's newest: `doctor` reports this Mac ready, and the read-out's four tests pass.
+- **Waiting on the owner.** The back label's FCC ID; the board label, which upstream's `inspect` and `verify` take on the owner's word (opening the case is the owner's call); the Mirror on micro-USB; whether the "Allow USB debugging?" dialog appears on the glass. If it does not, Phase 1 stops at [decision 2](README.md#decisions-for-the-owner).
+- **Next.** *2026-12-17:* Phase 1 is the project's next step: everything the Mac can do before it is done ([README](README.md#where-each-section-stands)).
 - **Gate:** not passed. Nothing has been read off the device yet, and nothing has been written to it.
 
 ## Research that bears on this section

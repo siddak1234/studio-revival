@@ -13,7 +13,7 @@ Owner-controlled revival of a discontinued Studio Mirror (Gen 1: Qualcomm APQ801
 
 ## Status
 
-Phase 0 (Groundwork) is done ([gate evidence](docs/plan/phase-0-groundwork.md#gate-evidence)). Built on the Mac since: the phone remote and the Closet screen, each to its board, and glass-host's Kotlin core, which runs the UI on the Mac in place of the mock host. Phase 1 needs the Mirror connected to the Mac by micro-USB. Each phase's status: [docs/plan/](docs/plan/README.md).
+Phase 0 (Groundwork) is done ([gate evidence](docs/plan/phase-0-groundwork.md#gate-evidence)). Built on the Mac since: the home view, with Clock, Weather, Calendar, Photos and Camera on live data; the phone remote, which the mirror serves and a phone pairs with by a QR code on the glass; the Closet screen; and glass-host, whose Kotlin core runs the UI on the Mac in place of the mock host and whose Android app runs it on an Android 6 emulator shaped as a Mirror. Next is Phase 1: the Mirror connected to the Mac by micro-USB and read, with nothing written to it. Where each phase stands: [docs/plan/](docs/plan/README.md#where-each-section-stands).
 
 ## Run it on a Mac
 
